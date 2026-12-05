@@ -58,13 +58,13 @@ SCOPED_STATUS_MODEL = "platform_legacy_status_by_entity"
 SCOPED_STATUS_TEST = "platform_legacy_status_entity_key"
 PROJECT_RELEASE_CONTRACT = ROOT / "projects/retail/release-contract.yaml"
 PREVIOUS_REFERENCE_REPAIRS = (
-    PROJECT_RELEASE_CONTRACT.parent / "reference-repairs-v10",
-    PROJECT_RELEASE_CONTRACT.parent / "reference-repairs-v9",
-    PROJECT_RELEASE_CONTRACT.parent / "reference-repairs-v8",
-    PROJECT_RELEASE_CONTRACT.parent / "reference-repairs-v7",
-    PROJECT_RELEASE_CONTRACT.parent / "reference-repairs",
+    PROJECT_RELEASE_CONTRACT.parent / "data-repairs-v10",
+    PROJECT_RELEASE_CONTRACT.parent / "data-repairs-v9",
+    PROJECT_RELEASE_CONTRACT.parent / "data-repairs-v8",
+    PROJECT_RELEASE_CONTRACT.parent / "data-repairs-v7",
+    PROJECT_RELEASE_CONTRACT.parent / "data-repairs",
 )
-REFERENCE_REPAIRS = PROJECT_RELEASE_CONTRACT.parent / "reference-repairs-v11"
+REFERENCE_REPAIRS = PROJECT_RELEASE_CONTRACT.parent / "data-repairs-v11"
 
 
 def run_dbt_command(command, *, cwd, output, timeout, env):

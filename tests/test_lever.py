@@ -25,7 +25,7 @@ def test_proposed_codes_pass_checks_without_becoming_release_eligible(tmp_path):
     destination = tmp_path / "candidate/lever.duckdb"
     report = build_warehouse(
         destination, destination.with_suffix(".json"),
-        proposal=ROOT / "projects/lever/corrections.proposed.json",
+        proposal=ROOT / "projects/recruitment/corrections.proposed.json",
     )
     assert report["status"] == "PASSED"
     assert report["row_count"] == 146
@@ -37,7 +37,7 @@ def test_proposed_codes_pass_checks_without_becoming_release_eligible(tmp_path):
 
 @pytest.mark.skipif(not SOURCE.is_file(), reason="Official Lever Quickstart dataset is required")
 def test_only_exact_reviewed_proposal_can_be_used_as_a_release_input(tmp_path):
-    proposal = ROOT / "projects/lever/corrections.proposed.json"
+    proposal = ROOT / "projects/recruitment/corrections.proposed.json"
     approval = tmp_path / "approval.json"
     approval.write_text(json.dumps({
         "decision": "APPROVED", "approver": "test-operator", "proposal_sha256": "a" * 64,

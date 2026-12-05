@@ -62,7 +62,7 @@ flowchart LR
 
 ## 本地启动
 
-已验证环境为 Windows PowerShell、Python 3.12、`uv` 和 Docker Desktop Linux 容器。首次启动前按运行手册准备运行依赖与两个业务域的源数据。 [本地运行手册](docs/operations.md) · [招聘数据校验值](locks/data-sha256.txt) · [零售数据校验值](locks/retail-source.txt)
+已验证环境为 Windows PowerShell、Python 3.12、`uv` 和 Docker Desktop Linux 容器。首次启动前按运行手册准备依赖和两个业务域的源数据，并生成招聘工作区使用的本地数据库。 [本地运行手册](docs/operations.md) · [招聘数据校验值](locks/data-sha256.txt) · [零售数据校验值](locks/retail-source.txt)
 
 在项目根目录创建本地配置。如果已有 `.env`，沿用现有文件。填写 `PLATFORM_DB_PASSWORD`、`PLATFORM_API_TOKEN`，并为启用的对话或评测提供对应模型的密钥。工作台对话使用 `DASHSCOPE_API_KEY`，DeepSeek 正式评测读取 `DEEPSEEK_API_KEY`。 [配置模板](.env.example)
 
@@ -70,7 +70,6 @@ flowchart LR
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 uv venv --python 3.12
 uv pip sync requirements.lock
-.venv/Scripts/python.exe -m platform_app.lever --agent
 .venv/Scripts/python.exe -m platform_app.runtime.prepare_fastembed
 .venv/Scripts/python.exe -m platform_app.runtime.prepare_agent_web
 docker compose --env-file .env -f deploy/compose.yaml --profile metadata --profile retail up -d --build --wait
@@ -89,7 +88,8 @@ docker compose --env-file .env -f deploy/compose.yaml --profile metadata --profi
 | --- | --- |
 | `platform_app/` | API、Worker、dbt 验证与评测适配 |
 | `web/` | 工作台前端 |
-| `projects/` | 招聘、零售和共享需求契约与业务知识 |
+| `projects/recruitment/`、`projects/retail/` | 招聘和零售的业务契约、模型与知识记录 |
+| `projects/shared/` | 两个工作区共用的需求澄清规则 |
 | `deploy/` | Agent、PostgreSQL、Airflow、Superset 的本地部署 |
 | `evaluation/` | 固定样本、实验计划和评测入口 |
 | `locks/` | 依赖版本、上游提交及数据校验值 |

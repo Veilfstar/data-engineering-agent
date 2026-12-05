@@ -18,4 +18,4 @@ vendor/
 *.duckdb.wal
 *.zip
 *.pyc
-projects/retail/reference-repairs-*/corrections.json
+projects/retail/data-repairs-*/corrections.json

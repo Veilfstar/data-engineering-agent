@@ -4,12 +4,12 @@ import json
 from hashlib import sha256 as digest
 
 from platform_app import store
-from platform_app.lever import ROOT, sha256
+from platform_app.lever import ROOT, sha256, project_directory
 from platform_app.runtime import sync_semantics
 
 
 def current(project):
-    subject = ROOT / "projects" / project / "subject"
+    subject = project_directory(project, root=ROOT) / "subject"
     files = {p.relative_to(subject).as_posix(): sha256(p) for p in subject.rglob("*.yaml")}
     models = [name for name in files if name.startswith(f"semantic_models/{project}/")]
     if len(models) != 1:

@@ -22,7 +22,7 @@ from platform_app import evaluation_queue, knowledge_review, quality_audit, stor
 from platform_app.store import ARTIFACT_ROOT, artifact_path
 from platform_app.contracts import RETAIL_PREPARE_MODE, RETAIL_REPAIR_MODES, TaskContract
 from platform_app.free_models import require_datus_free_target
-from platform_app.lever import CORRECTIONS, DATA_CONTRACT, ROOT, SOURCE_HASH, SQL, build_warehouse, sha256
+from platform_app.lever import CORRECTIONS, DATA_CONTRACT, ROOT, SOURCE_HASH, SQL, build_warehouse, sha256, project_directory
 from platform_app.lever_expansion import compile_pipeline
 from platform_app.lever_release import FULL_LAYERS, RELEASE_MODES, verify_opportunity_approval
 from platform_app.model_projection import LEVER_MODEL_COLUMNS, LEVER_SOURCE, validate_projection
@@ -72,7 +72,7 @@ def continuation_trace(attempt_id):
 
 def task_context(project, contract, refs, owner, *, use_knowledge=True):
     table = PROJECT_TABLES[project]
-    subject = ROOT / "projects" / project / "subject"
+    subject = project_directory(project, root=ROOT) / "subject"
     versions = {path.relative_to(subject).as_posix(): sha256(path) for path in sorted(subject.rglob("*.yaml"))}
     native_agent = task_agent(contract.capability, contract.access)
     return {
