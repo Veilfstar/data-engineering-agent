@@ -1,0 +1,2008 @@
+{
+  "snapshot_sha256": "bd2bb1b3a7cf62aa94c191527aa30db5bf415aea97db718a1e0c11c59fc2ec2d",
+  "original_report_sha256": "f47f89c9e620ad73c42275a1610cb24d5cf3994cfad347eefb96a558e3b411bd",
+  "candidate_report_sha256": "9a9f05ff6f2a90f599236282fff3405424c6a4c7a8e37a398f8f1bc99831ecbd",
+  "issues": [
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_ga__audiences_segment_id.e5e4bf7d5d",
+      "model": "model.retail_dw_master.stg_ga__audiences",
+      "column": "segment_id",
+      "rule": "not_null",
+      "original_failures": 1,
+      "candidate_failures": 1,
+      "cause": "source_null_reproduced",
+      "source": "RAW_GA.AUDIENCES",
+      "source_column": "segment_id",
+      "source_null_rows": 1
+    },
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_legacy__catcod_category_id.ab4f195ab6",
+      "model": "model.retail_dw_master.stg_legacy__catcod",
+      "column": "category_id",
+      "rule": "not_null",
+      "original_failures": 5,
+      "candidate_failures": 5,
+      "cause": "source_null_reproduced",
+      "source": "RAW_LEGACY.CATCOD",
+      "source_column": "category_id",
+      "source_null_rows": 5
+    },
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_sap__matkl_category_id.a1c0a5b496",
+      "model": "model.retail_dw_master.stg_sap__matkl",
+      "column": "category_id",
+      "rule": "not_null",
+      "original_failures": 1,
+      "candidate_failures": 1,
+      "cause": "source_null_reproduced",
+      "source": "RAW_SAP.MATKL",
+      "source_column": "category_id",
+      "source_null_rows": 1
+    },
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_legacy__pohdr_po_id.2c1a12f4cf",
+      "model": "model.retail_dw_master.stg_legacy__pohdr",
+      "column": "po_id",
+      "rule": "not_null",
+      "original_failures": 18,
+      "candidate_failures": 18,
+      "cause": "source_null_reproduced",
+      "source": "RAW_LEGACY.POHDR",
+      "source_column": "po_id",
+      "source_null_rows": 18
+    },
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_sap__ekko_po_id.79060f932d",
+      "model": "model.retail_dw_master.stg_sap__ekko",
+      "column": "po_id",
+      "rule": "not_null",
+      "original_failures": 13,
+      "candidate_failures": 13,
+      "cause": "source_null_reproduced",
+      "source": "RAW_SAP.EKKO",
+      "source_column": "po_id",
+      "source_null_rows": 13
+    },
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_legacy__podtl_po_line_id.61f0c6ccd2",
+      "model": "model.retail_dw_master.stg_legacy__podtl",
+      "column": "po_line_id",
+      "rule": "not_null",
+      "original_failures": 41,
+      "candidate_failures": 41,
+      "cause": "source_null_reproduced",
+      "source": "RAW_LEGACY.PODTL",
+      "source_column": "po_line_id",
+      "source_null_rows": 41
+    },
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_sap__ekpo_po_line_id.c6426dfe58",
+      "model": "model.retail_dw_master.stg_sap__ekpo",
+      "column": "po_line_id",
+      "rule": "not_null",
+      "original_failures": 43,
+      "candidate_failures": 43,
+      "cause": "source_null_reproduced",
+      "source": "RAW_SAP.EKPO",
+      "source_column": "po_line_id",
+      "source_null_rows": 43
+    },
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_wms__locations_location_id.c9495fadb2",
+      "model": "model.retail_dw_master.stg_wms__locations",
+      "column": "location_id",
+      "rule": "not_null",
+      "original_failures": 43,
+      "candidate_failures": 43,
+      "cause": "source_null_reproduced",
+      "source": "RAW_WMS.LOCATIONS",
+      "source_column": "location_id",
+      "source_null_rows": 43
+    },
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_sap__t001l_location_id.bceda81f00",
+      "model": "model.retail_dw_master.stg_sap__t001l",
+      "column": "location_id",
+      "rule": "not_null",
+      "original_failures": 49,
+      "candidate_failures": 49,
+      "cause": "source_null_reproduced",
+      "source": "RAW_SAP.T001L",
+      "source_column": "location_id",
+      "source_null_rows": 49
+    },
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_sap__migo_transfer_id.1018fac09f",
+      "model": "model.retail_dw_master.stg_sap__migo",
+      "column": "transfer_id",
+      "rule": "not_null",
+      "original_failures": 5,
+      "candidate_failures": 5,
+      "cause": "source_null_reproduced",
+      "source": "RAW_SAP.MIGO",
+      "source_column": "transfer_id",
+      "source_null_rows": 5
+    },
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_wms__transfers_transfer_id.16f746eada",
+      "model": "model.retail_dw_master.stg_wms__transfers",
+      "column": "transfer_id",
+      "rule": "not_null",
+      "original_failures": 6,
+      "candidate_failures": 6,
+      "cause": "source_null_reproduced",
+      "source": "RAW_WMS.TRANSFERS",
+      "source_column": "transfer_id",
+      "source_null_rows": 6
+    },
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_wms__cycle_counts_count_id.fb45b3354e",
+      "model": "model.retail_dw_master.stg_wms__cycle_counts",
+      "column": "count_id",
+      "rule": "not_null",
+      "original_failures": 4,
+      "candidate_failures": 4,
+      "cause": "source_null_reproduced",
+      "source": "RAW_WMS.CYCLE_COUNTS",
+      "source_column": "count_id",
+      "source_null_rows": 4
+    },
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_wms__adjustments_adjustment_id.5582eac49d",
+      "model": "model.retail_dw_master.stg_wms__adjustments",
+      "column": "adjustment_id",
+      "rule": "not_null",
+      "original_failures": 1,
+      "candidate_failures": 1,
+      "cause": "source_null_reproduced",
+      "source": "RAW_WMS.ADJUSTMENTS",
+      "source_column": "adjustment_id",
+      "source_null_rows": 1
+    },
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_sap__pa0001_employee_id.b5289d85d4",
+      "model": "model.retail_dw_master.stg_sap__pa0001",
+      "column": "employee_id",
+      "rule": "not_null",
+      "original_failures": 13,
+      "candidate_failures": 13,
+      "cause": "source_null_reproduced",
+      "source": "RAW_SAP.PA0001",
+      "source_column": "employee_id",
+      "source_null_rows": 13
+    },
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_sap__pa0002_employee_id.f3d29705c7",
+      "model": "model.retail_dw_master.stg_sap__pa0002",
+      "column": "employee_id",
+      "rule": "not_null",
+      "original_failures": 15,
+      "candidate_failures": 15,
+      "cause": "source_null_reproduced",
+      "source": "RAW_SAP.PA0002",
+      "source_column": "employee_id",
+      "source_null_rows": 15
+    },
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_sap__mara_var_variant_id.ebf565b40c",
+      "model": "model.retail_dw_master.stg_sap__mara_var",
+      "column": "variant_id",
+      "rule": "not_null",
+      "original_failures": 110,
+      "candidate_failures": 110,
+      "cause": "source_null_reproduced",
+      "source": "RAW_SAP.MARA_VAR",
+      "source_column": "variant_id",
+      "source_null_rows": 110
+    },
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_legacy__itmtags_tag_id.e986f98c7e",
+      "model": "model.retail_dw_master.stg_legacy__itmtags",
+      "column": "tag_id",
+      "rule": "not_null",
+      "original_failures": 70,
+      "candidate_failures": 70,
+      "cause": "source_null_reproduced",
+      "source": "RAW_LEGACY.ITMTAGS",
+      "source_column": "tag_id",
+      "source_null_rows": 70
+    },
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_legacy__ctrycod_country_id.b08aed106b",
+      "model": "model.retail_dw_master.stg_legacy__ctrycod",
+      "column": "country_id",
+      "rule": "not_null",
+      "original_failures": 4,
+      "candidate_failures": 4,
+      "cause": "source_null_reproduced",
+      "source": "RAW_LEGACY.CTRYCOD",
+      "source_column": "country_id",
+      "source_null_rows": 4
+    },
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_sap__t005_country_id.d6cb3244a0",
+      "model": "model.retail_dw_master.stg_sap__t005",
+      "column": "country_id",
+      "rule": "not_null",
+      "original_failures": 6,
+      "candidate_failures": 6,
+      "cause": "source_null_reproduced",
+      "source": "RAW_SAP.T005",
+      "source_column": "country_id",
+      "source_null_rows": 6
+    },
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_legacy__brands_brand_id.da521144f9",
+      "model": "model.retail_dw_master.stg_legacy__brands",
+      "column": "brand_id",
+      "rule": "not_null",
+      "original_failures": 1,
+      "candidate_failures": 1,
+      "cause": "source_null_reproduced",
+      "source": "RAW_LEGACY.BRANDS",
+      "source_column": "brand_id",
+      "source_null_rows": 1
+    },
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_sap__brand_master_brand_id.4251a49c8e",
+      "model": "model.retail_dw_master.stg_sap__brand_master",
+      "column": "brand_id",
+      "rule": "not_null",
+      "original_failures": 3,
+      "candidate_failures": 3,
+      "cause": "source_null_reproduced",
+      "source": "RAW_SAP.BRAND_MASTER",
+      "source_column": "brand_id",
+      "source_null_rows": 3
+    },
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_sap__cepc_profit_center_id.d756cbf90d",
+      "model": "model.retail_dw_master.stg_sap__cepc",
+      "column": "profit_center_id",
+      "rule": "not_null",
+      "original_failures": 1,
+      "candidate_failures": 1,
+      "cause": "source_null_reproduced",
+      "source": "RAW_SAP.CEPC",
+      "source_column": "profit_center_id",
+      "source_null_rows": 1
+    },
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_sap__t006_uom_code.d66c7a9ff1",
+      "model": "model.retail_dw_master.stg_sap__t006",
+      "column": "uom_code",
+      "rule": "not_null",
+      "original_failures": 4,
+      "candidate_failures": 4,
+      "cause": "source_null_reproduced",
+      "source": "RAW_SAP.T006",
+      "source_column": "uom_code",
+      "source_null_rows": 4
+    },
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_sap__t002_language_code.e0a934b9a8",
+      "model": "model.retail_dw_master.stg_sap__t002",
+      "column": "language_code",
+      "rule": "not_null",
+      "original_failures": 3,
+      "candidate_failures": 3,
+      "cause": "source_null_reproduced",
+      "source": "RAW_SAP.T002",
+      "source_column": "language_code",
+      "source_null_rows": 3
+    },
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_sap__tcurc_currency_code.338b22a60e",
+      "model": "model.retail_dw_master.stg_sap__tcurc",
+      "column": "currency_code",
+      "rule": "not_null",
+      "original_failures": 5,
+      "candidate_failures": 5,
+      "cause": "source_null_reproduced",
+      "source": "RAW_SAP.TCURC",
+      "source_column": "currency_code",
+      "source_null_rows": 5
+    },
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_pos__coupons_coupon_id.eff1514716",
+      "model": "model.retail_dw_master.stg_pos__coupons",
+      "column": "coupon_id",
+      "rule": "not_null",
+      "original_failures": 1,
+      "candidate_failures": 1,
+      "cause": "source_null_reproduced",
+      "source": "RAW_POS.COUPONS",
+      "source_column": "coupon_id",
+      "source_null_rows": 1
+    },
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_ga__promo_codes_coupon_id.37b5493339",
+      "model": "model.retail_dw_master.stg_ga__promo_codes",
+      "column": "coupon_id",
+      "rule": "not_null",
+      "original_failures": 14,
+      "candidate_failures": 14,
+      "cause": "source_null_reproduced",
+      "source": "RAW_GA.PROMO_CODES",
+      "source_column": "coupon_id",
+      "source_null_rows": 14
+    },
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_pos__promotions_promotion_id.c16ade7ad6",
+      "model": "model.retail_dw_master.stg_pos__promotions",
+      "column": "promotion_id",
+      "rule": "not_null",
+      "original_failures": 4,
+      "candidate_failures": 4,
+      "cause": "source_null_reproduced",
+      "source": "RAW_POS.PROMOTIONS",
+      "source_column": "promotion_id",
+      "source_null_rows": 4
+    },
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_sap__promo_promotion_id.d7fbb955dc",
+      "model": "model.retail_dw_master.stg_sap__promo",
+      "column": "promotion_id",
+      "rule": "not_null",
+      "original_failures": 3,
+      "candidate_failures": 3,
+      "cause": "source_null_reproduced",
+      "source": "RAW_SAP.PROMO",
+      "source_column": "promotion_id",
+      "source_null_rows": 3
+    },
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_ga__reviews_review_id.19dd5a5a12",
+      "model": "model.retail_dw_master.stg_ga__reviews",
+      "column": "review_id",
+      "rule": "not_null",
+      "original_failures": 84,
+      "candidate_failures": 84,
+      "cause": "source_null_reproduced",
+      "source": "RAW_GA.REVIEWS",
+      "source_column": "review_id",
+      "source_null_rows": 84
+    },
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_sfdc__feedback_review_id.fb62442b83",
+      "model": "model.retail_dw_master.stg_sfdc__feedback",
+      "column": "review_id",
+      "rule": "not_null",
+      "original_failures": 83,
+      "candidate_failures": 83,
+      "cause": "source_null_reproduced",
+      "source": "RAW_SFDC.FEEDBACK",
+      "source_column": "review_id",
+      "source_null_rows": 83
+    },
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_ga__user_props_preference_id.561b34e44a",
+      "model": "model.retail_dw_master.stg_ga__user_props",
+      "column": "preference_id",
+      "rule": "not_null",
+      "original_failures": 102,
+      "candidate_failures": 102,
+      "cause": "source_null_reproduced",
+      "source": "RAW_GA.USER_PROPS",
+      "source_column": "preference_id",
+      "source_null_rows": 102
+    },
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_sfdc__preferences_preference_id.c4d92d3bcc",
+      "model": "model.retail_dw_master.stg_sfdc__preferences",
+      "column": "preference_id",
+      "rule": "not_null",
+      "original_failures": 97,
+      "candidate_failures": 97,
+      "cause": "source_null_reproduced",
+      "source": "RAW_SFDC.PREFERENCES",
+      "source_column": "preference_id",
+      "source_null_rows": 97
+    },
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_pos__tenders_payment_id.a114b474b0",
+      "model": "model.retail_dw_master.stg_pos__tenders",
+      "column": "payment_id",
+      "rule": "not_null",
+      "original_failures": 174,
+      "candidate_failures": 174,
+      "cause": "source_null_reproduced",
+      "source": "RAW_POS.TENDERS",
+      "source_column": "payment_id",
+      "source_null_rows": 174
+    },
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_pos__trans_lines_order_line_id.172d0a9a09",
+      "model": "model.retail_dw_master.stg_pos__trans_lines",
+      "column": "order_line_id",
+      "rule": "not_null",
+      "original_failures": 271,
+      "candidate_failures": 271,
+      "cause": "source_null_reproduced",
+      "source": "RAW_POS.TRANS_LINES",
+      "source_column": "order_line_id",
+      "source_null_rows": 271
+    },
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_sap__vbap_order_line_id.413d8cdbf4",
+      "model": "model.retail_dw_master.stg_sap__vbap",
+      "column": "order_line_id",
+      "rule": "not_null",
+      "original_failures": 243,
+      "candidate_failures": 243,
+      "cause": "source_null_reproduced",
+      "source": "RAW_SAP.VBAP",
+      "source_column": "order_line_id",
+      "source_null_rows": 243
+    },
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_sap__bkpf_transaction_id.61adb4b192",
+      "model": "model.retail_dw_master.stg_sap__bkpf",
+      "column": "transaction_id",
+      "rule": "not_null",
+      "original_failures": 411,
+      "candidate_failures": 411,
+      "cause": "source_null_reproduced",
+      "source": "RAW_SAP.BKPF",
+      "source_column": "transaction_id",
+      "source_null_rows": 411
+    },
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_sap__bseg_transaction_id.7a7199781f",
+      "model": "model.retail_dw_master.stg_sap__bseg",
+      "column": "transaction_id",
+      "rule": "not_null",
+      "original_failures": 417,
+      "candidate_failures": 417,
+      "cause": "source_null_reproduced",
+      "source": "RAW_SAP.BSEG",
+      "source_column": "transaction_id",
+      "source_null_rows": 417
+    },
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_sap__bset_tax_transaction_id.d9df3ad969",
+      "model": "model.retail_dw_master.stg_sap__bset",
+      "column": "tax_transaction_id",
+      "rule": "not_null",
+      "original_failures": 423,
+      "candidate_failures": 423,
+      "cause": "source_null_reproduced",
+      "source": "RAW_SAP.BSET",
+      "source_column": "tax_transaction_id",
+      "source_null_rows": 423
+    },
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_sap__kna1_addr_address_id.ec94a16ecf",
+      "model": "model.retail_dw_master.stg_sap__kna1_addr",
+      "column": "address_id",
+      "rule": "not_null",
+      "original_failures": 123,
+      "candidate_failures": 123,
+      "cause": "source_null_reproduced",
+      "source": "RAW_SAP.KNA1_ADDR",
+      "source_column": "address_id",
+      "source_null_rows": 123
+    },
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_sfdc__addresses_address_id.14105bf245",
+      "model": "model.retail_dw_master.stg_sfdc__addresses",
+      "column": "address_id",
+      "rule": "not_null",
+      "original_failures": 1,
+      "candidate_failures": 1,
+      "cause": "source_null_reproduced",
+      "source": "RAW_SFDC.ADDRESSES",
+      "source_column": "address_id",
+      "source_null_rows": 1
+    },
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_sfdc__contacts_contact_id.7d633a90bf",
+      "model": "model.retail_dw_master.stg_sfdc__contacts",
+      "column": "contact_id",
+      "rule": "not_null",
+      "original_failures": 69,
+      "candidate_failures": 69,
+      "cause": "source_null_reproduced",
+      "source": "RAW_SFDC.CONTACTS",
+      "source_column": "contact_id",
+      "source_null_rows": 69
+    },
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_sfdc__order_notes_note_id.73311277c4",
+      "model": "model.retail_dw_master.stg_sfdc__order_notes",
+      "column": "note_id",
+      "rule": "not_null",
+      "original_failures": 47,
+      "candidate_failures": 47,
+      "cause": "source_null_reproduced",
+      "source": "RAW_SFDC.ORDER_NOTES",
+      "source_column": "note_id",
+      "source_null_rows": 47
+    },
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_legacy__itmimg_image_id.753fcfca3b",
+      "model": "model.retail_dw_master.stg_legacy__itmimg",
+      "column": "image_id",
+      "rule": "not_null",
+      "original_failures": 162,
+      "candidate_failures": 162,
+      "cause": "source_null_reproduced",
+      "source": "RAW_LEGACY.ITMIMG",
+      "source_column": "image_id",
+      "source_null_rows": 162
+    },
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_sap__hrp1000_assignment_id.a7bb3f148e",
+      "model": "model.retail_dw_master.stg_sap__hrp1000",
+      "column": "assignment_id",
+      "rule": "not_null",
+      "original_failures": 19,
+      "candidate_failures": 19,
+      "cause": "source_null_reproduced",
+      "source": "RAW_SAP.HRP1000",
+      "source_column": "assignment_id",
+      "source_null_rows": 19
+    },
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_sap__pbim_forecast_id.350e47139b",
+      "model": "model.retail_dw_master.stg_sap__pbim",
+      "column": "forecast_id",
+      "rule": "not_null",
+      "original_failures": 157,
+      "candidate_failures": 157,
+      "cause": "source_null_reproduced",
+      "source": "RAW_SAP.PBIM",
+      "source_column": "forecast_id",
+      "source_null_rows": 157
+    },
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_sap__pc2_payroll_run_id.ab55511587",
+      "model": "model.retail_dw_master.stg_sap__pc2",
+      "column": "payroll_run_id",
+      "rule": "not_null",
+      "original_failures": 2,
+      "candidate_failures": 2,
+      "cause": "source_null_reproduced",
+      "source": "RAW_SAP.PC2",
+      "source_column": "payroll_run_id",
+      "source_null_rows": 2
+    },
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_sap__vbak_order_id.663f2a1974",
+      "model": "model.retail_dw_master.stg_sap__vbak",
+      "column": "order_id",
+      "rule": "not_null",
+      "original_failures": 177,
+      "candidate_failures": 177,
+      "cause": "source_null_reproduced",
+      "source": "RAW_SAP.VBAK",
+      "source_column": "order_id",
+      "source_null_rows": 177
+    },
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_ga__ecom_trans_order_id.d7d8b5c838",
+      "model": "model.retail_dw_master.stg_ga__ecom_trans",
+      "column": "order_id",
+      "rule": "not_null",
+      "original_failures": 142,
+      "candidate_failures": 142,
+      "cause": "source_null_reproduced",
+      "source": "RAW_GA.ECOM_TRANS",
+      "source_column": "order_id",
+      "source_null_rows": 142
+    },
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_pos__coupon_usage_redemption_id.abae45d075",
+      "model": "model.retail_dw_master.stg_pos__coupon_usage",
+      "column": "redemption_id",
+      "rule": "not_null",
+      "original_failures": 27,
+      "candidate_failures": 27,
+      "cause": "source_null_reproduced",
+      "source": "RAW_POS.COUPON_USAGE",
+      "source_column": "redemption_id",
+      "source_null_rows": 27
+    },
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_sap__catsdb_entry_id.00149317af",
+      "model": "model.retail_dw_master.stg_sap__catsdb",
+      "column": "entry_id",
+      "rule": "not_null",
+      "original_failures": 342,
+      "candidate_failures": 342,
+      "cause": "source_null_reproduced",
+      "source": "RAW_SAP.CATSDB",
+      "source_column": "entry_id",
+      "source_null_rows": 342
+    },
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_ga__wishlists_wishlist_item_id.b18dc694ac",
+      "model": "model.retail_dw_master.stg_ga__wishlists",
+      "column": "wishlist_item_id",
+      "rule": "not_null",
+      "original_failures": 165,
+      "candidate_failures": 165,
+      "cause": "source_null_reproduced",
+      "source": "RAW_GA.WISHLISTS",
+      "source_column": "wishlist_item_id",
+      "source_null_rows": 165
+    },
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_sap__mard_inventory_id.cbf1dc8838",
+      "model": "model.retail_dw_master.stg_sap__mard",
+      "column": "inventory_id",
+      "rule": "not_null",
+      "candidate_status": "fail",
+      "original_failures": 201,
+      "candidate_failures": 201,
+      "cause": "source_null_reproduced",
+      "source": "RAW_SAP.MARD",
+      "source_column": "inventory_id",
+      "source_null_rows": 201,
+      "all_source_null_rows": 201,
+      "source_rule_where": null,
+      "reference_restored_rows": 0
+    },
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_wms__inv_snapshot_inventory_id.6dfd700f1e",
+      "model": "model.retail_dw_master.stg_wms__inv_snapshot",
+      "column": "inventory_id",
+      "rule": "not_null",
+      "candidate_status": "fail",
+      "original_failures": 221,
+      "candidate_failures": 221,
+      "cause": "source_null_reproduced",
+      "source": "RAW_WMS.INV_SNAPSHOT",
+      "source_column": "inventory_id",
+      "source_null_rows": 221,
+      "all_source_null_rows": 221,
+      "source_rule_where": null,
+      "reference_restored_rows": 0
+    },
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_wms__zones_zone_id.8ea98c62df",
+      "model": "model.retail_dw_master.stg_wms__zones",
+      "column": "zone_id",
+      "rule": "not_null",
+      "candidate_status": "fail",
+      "original_failures": 1,
+      "candidate_failures": 1,
+      "cause": "source_null_reproduced",
+      "source": "RAW_WMS.ZONES",
+      "source_column": "zone_id",
+      "source_null_rows": 1,
+      "all_source_null_rows": 1,
+      "source_rule_where": null,
+      "reference_restored_rows": 0
+    },
+    {
+      "test_id": "test.retail_dw_master.not_null_stg_sap__promo_items_mapping_id.71e7f1a67c",
+      "model": "model.retail_dw_master.stg_sap__promo_items",
+      "column": "mapping_id",
+      "rule": "not_null",
+      "candidate_status": "fail",
+      "original_failures": 15,
+      "candidate_failures": 15,
+      "cause": "source_null_reproduced",
+      "source": "RAW_SAP.PROMO_ITEMS",
+      "source_column": "mapping_id",
+      "source_null_rows": 15,
+      "all_source_null_rows": 15,
+      "source_rule_where": null,
+      "reference_restored_rows": 0
+    }
+  ],
+  "reference_checks": [
+    {
+      "source": "RAW_GA.AUDIENCES",
+      "reference": "CUSTOMER.CUSTOMER_SEGMENTS",
+      "field": "segment_id",
+      "keys": [
+        "segment_code"
+      ],
+      "missing": 1,
+      "matched_missing": 1,
+      "agreement": 9,
+      "conflict": 0,
+      "key_collisions_excluded": 0,
+      "safe_edits": 1
+    },
+    {
+      "source": "RAW_LEGACY.CATCOD",
+      "reference": "PRODUCT.PRODUCT_CATEGORIES",
+      "field": "category_id",
+      "keys": [
+        "category_code"
+      ],
+      "missing": 5,
+      "matched_missing": 5,
+      "agreement": 26,
+      "conflict": 0,
+      "key_collisions_excluded": 0,
+      "safe_edits": 5
+    },
+    {
+      "source": "RAW_SAP.MATKL",
+      "reference": "PRODUCT.PRODUCT_CATEGORIES",
+      "field": "category_id",
+      "keys": [
+        "category_code"
+      ],
+      "missing": 1,
+      "matched_missing": 1,
+      "agreement": 27,
+      "conflict": 0,
+      "key_collisions_excluded": 0,
+      "safe_edits": 1
+    },
+    {
+      "source": "RAW_LEGACY.POHDR",
+      "reference": "PROCUREMENT.PURCHASE_ORDERS",
+      "field": "po_id",
+      "keys": [
+        "po_number"
+      ],
+      "missing": 18,
+      "matched_missing": 17,
+      "agreement": 171,
+      "conflict": 0,
+      "key_collisions_excluded": 2,
+      "safe_edits": 15
+    },
+    {
+      "source": "RAW_SAP.EKKO",
+      "reference": "PROCUREMENT.PURCHASE_ORDERS",
+      "field": "po_id",
+      "keys": [
+        "po_number"
+      ],
+      "missing": 13,
+      "matched_missing": 10,
+      "agreement": 176,
+      "conflict": 0,
+      "key_collisions_excluded": 0,
+      "safe_edits": 10
+    },
+    {
+      "source": "RAW_LEGACY.PODTL",
+      "reference": "PROCUREMENT.PURCHASE_ORDER_LINES",
+      "field": "po_line_id",
+      "keys": [
+        "po_id",
+        "line_number"
+      ],
+      "missing": 41,
+      "matched_missing": 39,
+      "agreement": 537,
+      "conflict": 0,
+      "key_collisions_excluded": 0,
+      "safe_edits": 39
+    },
+    {
+      "source": "RAW_SAP.EKPO",
+      "reference": "PROCUREMENT.PURCHASE_ORDER_LINES",
+      "field": "po_line_id",
+      "keys": [
+        "po_id",
+        "line_number"
+      ],
+      "missing": 43,
+      "matched_missing": 38,
+      "agreement": 541,
+      "conflict": 0,
+      "key_collisions_excluded": 4,
+      "safe_edits": 34
+    },
+    {
+      "source": "RAW_WMS.LOCATIONS",
+      "reference": "INVENTORY.WAREHOUSE_LOCATIONS",
+      "field": "location_id",
+      "keys": [
+        "warehouse_id",
+        "location_code"
+      ],
+      "missing": 43,
+      "matched_missing": 38,
+      "agreement": 404,
+      "conflict": 0,
+      "key_collisions_excluded": 2,
+      "safe_edits": 36
+    },
+    {
+      "source": "RAW_SAP.T001L",
+      "reference": "INVENTORY.WAREHOUSE_LOCATIONS",
+      "field": "location_id",
+      "keys": [
+        "warehouse_id",
+        "location_code"
+      ],
+      "missing": 49,
+      "matched_missing": 43,
+      "agreement": 399,
+      "conflict": 0,
+      "key_collisions_excluded": 8,
+      "safe_edits": 35
+    },
+    {
+      "source": "RAW_SAP.MIGO",
+      "reference": "INVENTORY.INVENTORY_TRANSFERS",
+      "field": "transfer_id",
+      "keys": [
+        "transfer_number"
+      ],
+      "missing": 5,
+      "matched_missing": 4,
+      "agreement": 46,
+      "conflict": 0,
+      "key_collisions_excluded": 0,
+      "safe_edits": 4
+    },
+    {
+      "source": "RAW_WMS.TRANSFERS",
+      "reference": "INVENTORY.INVENTORY_TRANSFERS",
+      "field": "transfer_id",
+      "keys": [
+        "transfer_number"
+      ],
+      "missing": 6,
+      "matched_missing": 6,
+      "agreement": 44,
+      "conflict": 0,
+      "key_collisions_excluded": 0,
+      "safe_edits": 6
+    },
+    {
+      "source": "RAW_WMS.CYCLE_COUNTS",
+      "reference": "INVENTORY.INVENTORY_COUNTS",
+      "field": "count_id",
+      "keys": [
+        "count_number"
+      ],
+      "missing": 4,
+      "matched_missing": 4,
+      "agreement": 16,
+      "conflict": 0,
+      "key_collisions_excluded": 0,
+      "safe_edits": 4
+    },
+    {
+      "source": "RAW_WMS.ADJUSTMENTS",
+      "reference": "INVENTORY.INVENTORY_ADJUSTMENTS",
+      "field": "adjustment_id",
+      "keys": [
+        "adjustment_number"
+      ],
+      "missing": 1,
+      "matched_missing": 1,
+      "agreement": 75,
+      "conflict": 0,
+      "key_collisions_excluded": 0,
+      "safe_edits": 1
+    },
+    {
+      "source": "RAW_SAP.PA0001",
+      "reference": "HR.EMPLOYEES",
+      "field": "employee_id",
+      "keys": [
+        "employee_number"
+      ],
+      "missing": 13,
+      "matched_missing": 13,
+      "agreement": 169,
+      "conflict": 0,
+      "key_collisions_excluded": 0,
+      "safe_edits": 13
+    },
+    {
+      "source": "RAW_SAP.PA0002",
+      "reference": "HR.EMPLOYEES",
+      "field": "employee_id",
+      "keys": [
+        "employee_number"
+      ],
+      "missing": 15,
+      "matched_missing": 12,
+      "agreement": 164,
+      "conflict": 0,
+      "key_collisions_excluded": 2,
+      "safe_edits": 10
+    },
+    {
+      "source": "RAW_SAP.MARA_VAR",
+      "reference": "PRODUCT.PRODUCT_VARIANTS",
+      "field": "variant_id",
+      "keys": [
+        "sku",
+        "product_id"
+      ],
+      "missing": 110,
+      "matched_missing": 89,
+      "agreement": 1052,
+      "conflict": 0,
+      "key_collisions_excluded": 6,
+      "safe_edits": 83
+    },
+    {
+      "source": "RAW_LEGACY.ITMTAGS",
+      "reference": "PRODUCT.PRODUCT_TAGS",
+      "field": "tag_id",
+      "keys": [
+        "product_id",
+        "tag_name",
+        "tag_type"
+      ],
+      "missing": 70,
+      "matched_missing": 58,
+      "agreement": 467,
+      "conflict": 0,
+      "key_collisions_excluded": 12,
+      "safe_edits": 46
+    },
+    {
+      "source": "RAW_LEGACY.CTRYCOD",
+      "reference": "REFERENCE.COUNTRIES",
+      "field": "country_id",
+      "keys": [
+        "country_code_2"
+      ],
+      "missing": 4,
+      "matched_missing": 3,
+      "agreement": 50,
+      "conflict": 0,
+      "key_collisions_excluded": 0,
+      "safe_edits": 3
+    },
+    {
+      "source": "RAW_SAP.T005",
+      "reference": "REFERENCE.COUNTRIES",
+      "field": "country_id",
+      "keys": [
+        "country_code_2"
+      ],
+      "missing": 6,
+      "matched_missing": 6,
+      "agreement": 45,
+      "conflict": 0,
+      "key_collisions_excluded": 0,
+      "safe_edits": 6
+    },
+    {
+      "source": "RAW_LEGACY.BRANDS",
+      "reference": "PRODUCT.BRANDS",
+      "field": "brand_id",
+      "keys": [
+        "brand_code"
+      ],
+      "missing": 1,
+      "matched_missing": 1,
+      "agreement": 43,
+      "conflict": 0,
+      "key_collisions_excluded": 0,
+      "safe_edits": 1
+    },
+    {
+      "source": "RAW_SAP.BRAND_MASTER",
+      "reference": "PRODUCT.BRANDS",
+      "field": "brand_id",
+      "keys": [
+        "brand_code"
+      ],
+      "missing": 3,
+      "matched_missing": 3,
+      "agreement": 42,
+      "conflict": 0,
+      "key_collisions_excluded": 0,
+      "safe_edits": 3
+    },
+    {
+      "source": "RAW_SAP.CEPC",
+      "reference": "FINANCE.PROFIT_CENTERS",
+      "field": "profit_center_id",
+      "keys": [
+        "profit_center_code"
+      ],
+      "missing": 1,
+      "matched_missing": 1,
+      "agreement": 5,
+      "conflict": 0,
+      "key_collisions_excluded": 0,
+      "safe_edits": 1
+    },
+    {
+      "source": "RAW_SAP.T006",
+      "reference": "REFERENCE.UNITS_OF_MEASURE",
+      "field": "uom_code",
+      "keys": [
+        "uom_name",
+        "uom_type"
+      ],
+      "missing": 4,
+      "matched_missing": 2,
+      "agreement": 16,
+      "conflict": 0,
+      "key_collisions_excluded": 0,
+      "safe_edits": 2
+    },
+    {
+      "source": "RAW_SAP.T002",
+      "reference": "REFERENCE.LANGUAGES",
+      "field": "language_code",
+      "keys": [
+        "language_name",
+        "native_name"
+      ],
+      "missing": 3,
+      "matched_missing": 2,
+      "agreement": 16,
+      "conflict": 0,
+      "key_collisions_excluded": 0,
+      "safe_edits": 2
+    },
+    {
+      "source": "RAW_SAP.TCURC",
+      "reference": "REFERENCE.CURRENCIES",
+      "field": "currency_code",
+      "keys": [
+        "currency_name",
+        "currency_symbol"
+      ],
+      "missing": 5,
+      "matched_missing": 5,
+      "agreement": 22,
+      "conflict": 0,
+      "key_collisions_excluded": 2,
+      "safe_edits": 3
+    },
+    {
+      "source": "RAW_POS.COUPONS",
+      "reference": "MARKETING.COUPONS",
+      "field": "coupon_id",
+      "keys": [
+        "coupon_code"
+      ],
+      "missing": 1,
+      "matched_missing": 1,
+      "agreement": 83,
+      "conflict": 0,
+      "key_collisions_excluded": 0,
+      "safe_edits": 1
+    },
+    {
+      "source": "RAW_GA.PROMO_CODES",
+      "reference": "MARKETING.COUPONS",
+      "field": "coupon_id",
+      "keys": [
+        "coupon_code"
+      ],
+      "missing": 14,
+      "matched_missing": 12,
+      "agreement": 81,
+      "conflict": 0,
+      "key_collisions_excluded": 2,
+      "safe_edits": 10
+    },
+    {
+      "source": "RAW_POS.PROMOTIONS",
+      "reference": "MARKETING.PROMOTIONS",
+      "field": "promotion_id",
+      "keys": [
+        "promotion_code"
+      ],
+      "missing": 4,
+      "matched_missing": 4,
+      "agreement": 45,
+      "conflict": 0,
+      "key_collisions_excluded": 0,
+      "safe_edits": 4
+    },
+    {
+      "source": "RAW_SAP.PROMO",
+      "reference": "MARKETING.PROMOTIONS",
+      "field": "promotion_id",
+      "keys": [
+        "promotion_code"
+      ],
+      "missing": 3,
+      "matched_missing": 3,
+      "agreement": 48,
+      "conflict": 0,
+      "key_collisions_excluded": 0,
+      "safe_edits": 3
+    },
+    {
+      "source": "RAW_SAP.PROMO_ITEMS",
+      "reference": "MARKETING.PROMOTION_PRODUCTS",
+      "field": "mapping_id",
+      "keys": [
+        "promotion_id",
+        "product_id",
+        "category_id",
+        "brand_id",
+        "created_at"
+      ],
+      "missing": 15,
+      "matched_missing": 1,
+      "agreement": 18,
+      "conflict": 0,
+      "key_collisions_excluded": 0,
+      "safe_edits": 0
+    },
+    {
+      "source": "RAW_GA.REVIEWS",
+      "reference": "PRODUCT.PRODUCT_REVIEWS",
+      "field": "review_id",
+      "keys": [
+        "product_id",
+        "customer_id",
+        "review_title",
+        "review_text"
+      ],
+      "missing": 84,
+      "matched_missing": 49,
+      "agreement": 688,
+      "conflict": 0,
+      "key_collisions_excluded": 0,
+      "safe_edits": 49
+    },
+    {
+      "source": "RAW_SFDC.FEEDBACK",
+      "reference": "PRODUCT.PRODUCT_REVIEWS",
+      "field": "review_id",
+      "keys": [
+        "product_id",
+        "customer_id",
+        "review_title",
+        "review_text"
+      ],
+      "missing": 83,
+      "matched_missing": 60,
+      "agreement": 671,
+      "conflict": 0,
+      "key_collisions_excluded": 6,
+      "safe_edits": 54
+    },
+    {
+      "source": "RAW_GA.USER_PROPS",
+      "reference": "CUSTOMER.CUSTOMER_PREFERENCES",
+      "field": "preference_id",
+      "keys": [
+        "customer_id",
+        "preference_category",
+        "preference_key",
+        "preference_value"
+      ],
+      "missing": 102,
+      "matched_missing": 75,
+      "agreement": 703,
+      "conflict": 0,
+      "key_collisions_excluded": 12,
+      "safe_edits": 63
+    },
+    {
+      "source": "RAW_SFDC.PREFERENCES",
+      "reference": "CUSTOMER.CUSTOMER_PREFERENCES",
+      "field": "preference_id",
+      "keys": [
+        "customer_id",
+        "preference_category",
+        "preference_key",
+        "preference_value"
+      ],
+      "missing": 97,
+      "matched_missing": 60,
+      "agreement": 695,
+      "conflict": 0,
+      "key_collisions_excluded": 10,
+      "safe_edits": 50
+    },
+    {
+      "source": "RAW_POS.TENDERS",
+      "reference": "ORDERS.ORDER_PAYMENTS",
+      "field": "payment_id",
+      "keys": [
+        "order_id",
+        "transaction_id"
+      ],
+      "missing": 174,
+      "matched_missing": 149,
+      "agreement": 1601,
+      "conflict": 0,
+      "key_collisions_excluded": 24,
+      "safe_edits": 125
+    },
+    {
+      "source": "RAW_POS.TRANS_LINES",
+      "reference": "ORDERS.ORDER_LINES",
+      "field": "order_line_id",
+      "keys": [
+        "order_id",
+        "line_number",
+        "variant_id"
+      ],
+      "missing": 271,
+      "matched_missing": 173,
+      "agreement": 2042,
+      "conflict": 0,
+      "key_collisions_excluded": 18,
+      "safe_edits": 155
+    },
+    {
+      "source": "RAW_SAP.VBAP",
+      "reference": "ORDERS.ORDER_LINES",
+      "field": "order_line_id",
+      "keys": [
+        "order_id",
+        "line_number",
+        "variant_id"
+      ],
+      "missing": 243,
+      "matched_missing": 176,
+      "agreement": 2046,
+      "conflict": 0,
+      "key_collisions_excluded": 20,
+      "safe_edits": 156
+    },
+    {
+      "source": "RAW_SAP.BKPF",
+      "reference": "FINANCE.GL_TRANSACTIONS",
+      "field": "transaction_id",
+      "keys": [
+        "transaction_number",
+        "account_id"
+      ],
+      "missing": 411,
+      "matched_missing": 343,
+      "agreement": 4080,
+      "conflict": 0,
+      "key_collisions_excluded": 28,
+      "safe_edits": 315
+    },
+    {
+      "source": "RAW_SAP.BSEG",
+      "reference": "FINANCE.GL_TRANSACTIONS",
+      "field": "transaction_id",
+      "keys": [
+        "transaction_number",
+        "account_id"
+      ],
+      "missing": 417,
+      "matched_missing": 346,
+      "agreement": 4107,
+      "conflict": 0,
+      "key_collisions_excluded": 28,
+      "safe_edits": 318
+    },
+    {
+      "source": "RAW_SAP.BSET",
+      "reference": "FINANCE.TAX_TRANSACTIONS",
+      "field": "tax_transaction_id",
+      "keys": [
+        "order_id",
+        "tax_rate_id",
+        "taxable_amount",
+        "tax_amount"
+      ],
+      "missing": 423,
+      "matched_missing": 216,
+      "agreement": 2552,
+      "conflict": 0,
+      "key_collisions_excluded": 28,
+      "safe_edits": 95
+    },
+    {
+      "source": "RAW_SAP.KNA1_ADDR",
+      "reference": "CUSTOMER.CUSTOMER_ADDRESSES",
+      "field": "address_id",
+      "keys": [
+        "customer_id",
+        "address_line_1",
+        "postal_code"
+      ],
+      "missing": 123,
+      "matched_missing": 98,
+      "agreement": 1083,
+      "conflict": 0,
+      "key_collisions_excluded": 12,
+      "safe_edits": 86
+    },
+    {
+      "source": "RAW_SFDC.ADDRESSES",
+      "reference": "CUSTOMER.CUSTOMER_ADDRESSES",
+      "field": "address_id",
+      "keys": [
+        "customer_id",
+        "address_line_1",
+        "postal_code"
+      ],
+      "missing": 1,
+      "matched_missing": 1,
+      "agreement": 1052,
+      "conflict": 0,
+      "key_collisions_excluded": 0,
+      "safe_edits": 1
+    },
+    {
+      "source": "RAW_SFDC.CONTACTS",
+      "reference": "CUSTOMER.CUSTOMER_CONTACTS",
+      "field": "contact_id",
+      "keys": [
+        "customer_id",
+        "contact_type",
+        "contact_value"
+      ],
+      "missing": 69,
+      "matched_missing": 49,
+      "agreement": 463,
+      "conflict": 0,
+      "key_collisions_excluded": 2,
+      "safe_edits": 47
+    },
+    {
+      "source": "RAW_SFDC.ORDER_NOTES",
+      "reference": "ORDERS.ORDER_NOTES",
+      "field": "note_id",
+      "keys": [
+        "order_id",
+        "note_type",
+        "note_text"
+      ],
+      "missing": 47,
+      "matched_missing": 28,
+      "agreement": 376,
+      "conflict": 0,
+      "key_collisions_excluded": 4,
+      "safe_edits": 24
+    },
+    {
+      "source": "RAW_LEGACY.ITMIMG",
+      "reference": "PRODUCT.PRODUCT_IMAGES",
+      "field": "image_id",
+      "keys": [
+        "product_id",
+        "image_url"
+      ],
+      "missing": 162,
+      "matched_missing": 139,
+      "agreement": 1435,
+      "conflict": 0,
+      "key_collisions_excluded": 22,
+      "safe_edits": 117
+    },
+    {
+      "source": "RAW_SAP.HRP1000",
+      "reference": "HR.EMPLOYEE_POSITIONS",
+      "field": "assignment_id",
+      "keys": [
+        "employee_id",
+        "position_id",
+        "date:start_date"
+      ],
+      "missing": 19,
+      "matched_missing": 15,
+      "agreement": 228,
+      "conflict": 0,
+      "key_collisions_excluded": 2,
+      "safe_edits": 13
+    },
+    {
+      "source": "RAW_SAP.PBIM",
+      "reference": "INVENTORY.DEMAND_FORECASTS",
+      "field": "forecast_id",
+      "keys": [
+        "variant_id",
+        "warehouse_id",
+        "date:forecast_date",
+        "forecast_period"
+      ],
+      "missing": 157,
+      "matched_missing": 127,
+      "agreement": 1517,
+      "conflict": 0,
+      "key_collisions_excluded": 14,
+      "safe_edits": 113
+    },
+    {
+      "source": "RAW_SAP.PC2",
+      "reference": "HR.PAYROLL_RUNS",
+      "field": "payroll_run_id",
+      "keys": [
+        "payroll_period",
+        "date:period_start",
+        "date:period_end"
+      ],
+      "missing": 2,
+      "matched_missing": 2,
+      "agreement": 23,
+      "conflict": 0,
+      "key_collisions_excluded": 0,
+      "safe_edits": 2
+    },
+    {
+      "source": "RAW_SAP.VBAK",
+      "reference": "ORDERS.ORDERS",
+      "field": "order_id",
+      "keys": [
+        "order_number",
+        "customer_id",
+        "date:ordered_at"
+      ],
+      "missing": 177,
+      "matched_missing": 138,
+      "agreement": 1442,
+      "conflict": 0,
+      "key_collisions_excluded": 14,
+      "safe_edits": 124
+    },
+    {
+      "source": "RAW_GA.ECOM_TRANS",
+      "reference": "ORDERS.ORDERS",
+      "field": "order_id",
+      "keys": [
+        "order_number",
+        "customer_id",
+        "date:ordered_at"
+      ],
+      "missing": 142,
+      "matched_missing": 106,
+      "agreement": 1472,
+      "conflict": 0,
+      "key_collisions_excluded": 10,
+      "safe_edits": 96
+    },
+    {
+      "source": "RAW_POS.COUPON_USAGE",
+      "reference": "MARKETING.COUPON_REDEMPTIONS",
+      "field": "redemption_id",
+      "keys": [
+        "coupon_id",
+        "order_id",
+        "customer_id",
+        "date:redeemed_at"
+      ],
+      "missing": 27,
+      "matched_missing": 19,
+      "agreement": 235,
+      "conflict": 0,
+      "key_collisions_excluded": 4,
+      "safe_edits": 15
+    },
+    {
+      "source": "RAW_SAP.CATSDB",
+      "reference": "HR.TIME_ENTRIES",
+      "field": "entry_id",
+      "keys": [
+        "employee_id",
+        "date:entry_date",
+        "entry_type",
+        "number:hours_worked",
+        "number:break_minutes"
+      ],
+      "missing": 342,
+      "matched_missing": 274,
+      "agreement": 3335,
+      "conflict": 0,
+      "key_collisions_excluded": 36,
+      "safe_edits": 238
+    },
+    {
+      "source": "RAW_GA.WISHLISTS",
+      "reference": "DIGITAL.WISHLIST_ITEMS",
+      "field": "wishlist_item_id",
+      "keys": [
+        "wishlist_id",
+        "variant_id",
+        "date:added_at"
+      ],
+      "missing": 165,
+      "matched_missing": 137,
+      "agreement": 1630,
+      "conflict": 0,
+      "key_collisions_excluded": 6,
+      "safe_edits": 131
+    }
+  ],
+  "followup_checks": [
+    {
+      "source": "RAW_SAP.MARD",
+      "reference": "INVENTORY.INVENTORY_LEVELS",
+      "field": "inventory_id",
+      "keys": [
+        "variant_id",
+        "site",
+        "location_type",
+        "quantity_on_hand",
+        "quantity_reserved"
+      ],
+      "candidate_matches": 148,
+      "known_agreements": 1702,
+      "applied": 136,
+      "remaining": 65
+    },
+    {
+      "source": "RAW_WMS.INV_SNAPSHOT",
+      "reference": "INVENTORY.INVENTORY_LEVELS",
+      "field": "inventory_id",
+      "keys": [
+        "variant_id",
+        "site",
+        "location_type",
+        "quantity_on_hand",
+        "quantity_reserved"
+      ],
+      "candidate_matches": 156,
+      "known_agreements": 1714,
+      "applied": 138,
+      "remaining": 83
+    },
+    {
+      "source": "RAW_SAP.BSET",
+      "reference": "FINANCE.TAX_TRANSACTIONS",
+      "field": "tax_transaction_id",
+      "keys": [
+        "order_id",
+        "tax_rate_id",
+        "taxable_amount"
+      ],
+      "candidate_matches": 191,
+      "known_agreements": 3394,
+      "applied": 34,
+      "remaining": 294
+    },
+    {
+      "source": "RAW_SAP.T001L",
+      "reference": "INVENTORY.WAREHOUSE_LOCATIONS",
+      "field": "location_id",
+      "keys": [
+        "location_barcode"
+      ],
+      "candidate_matches": 12,
+      "known_agreements": 471,
+      "applied": 6,
+      "remaining": 8
+    },
+    {
+      "source": "RAW_WMS.LOCATIONS",
+      "reference": "INVENTORY.WAREHOUSE_LOCATIONS",
+      "field": "location_id",
+      "keys": [
+        "location_barcode"
+      ],
+      "candidate_matches": 7,
+      "known_agreements": 462,
+      "applied": 5,
+      "remaining": 2
+    }
+  ],
+  "final_lookup_checks": [
+    {
+      "source": "RAW_LEGACY.CTRYCOD",
+      "column": "country_id",
+      "evidence": "REFERENCE.COUNTRIES, unique match on ('currency_code', 'continent'), 31 known rows agree"
+    },
+    {
+      "source": "RAW_WMS.ZONES",
+      "column": "zone_id",
+      "evidence": "INVENTORY.WAREHOUSE_ZONES, unique match on ('zone_code', 'capacity_units'), 21 known rows agree"
+    }
+  ],
+  "exact_replay_checks": [
+    {
+      "source": "RAW_SAP.T006",
+      "column": "uom_code",
+      "identity": {
+        "_source_system": "sap",
+        "_batch_id": "8a699f8c0c4c2986586a90ad11bd7152",
+        "_row_number": "6",
+        "_row_hash": "26f70ad7efe545145e936b95317dec68"
+      },
+      "value": "G",
+      "evidence": "REFERENCE.UNITS_OF_MEASURE: Gram, KG, factor 0.001",
+      "exact_replay_count": 2
+    },
+    {
+      "source": "RAW_SAP.TCURC",
+      "column": "currency_code",
+      "identity": {
+        "_source_system": "sap",
+        "_batch_id": "078e18c81d1af8c6ea1c7f5f1ae09527",
+        "_row_number": "29",
+        "_row_hash": "7b832dcaf1a5a4c72bd3990b93d66867"
+      },
+      "value": "ILS",
+      "evidence": "REFERENCE.CURRENCIES: Israeli Shekel, symbol ILS, 2 decimal places",
+      "exact_replay_count": 2
+    }
+  ],
+  "v9_checks": [
+    {
+      "source": "RAW_SAP.MIGO",
+      "field": "transfer_id",
+      "keys": "source_warehouse_id dest_warehouse_id time:created_at num:total_value",
+      "controls": 7,
+      "applied": 1
+    },
+    {
+      "source": "RAW_SAP.T002",
+      "field": "language_code",
+      "keys": "time:created_at",
+      "controls": 8,
+      "applied": 1
+    },
+    {
+      "source": "RAW_LEGACY.PODTL",
+      "field": "po_line_id",
+      "keys": "variant_id num:quantity_ordered num:quantity_received num:unit_price num:line_total",
+      "controls": 532,
+      "applied": 2
+    },
+    {
+      "source": "RAW_SAP.EKPO",
+      "field": "po_line_id",
+      "keys": "variant_id num:quantity_ordered num:quantity_received num:unit_price num:line_total",
+      "controls": 548,
+      "applied": 3
+    },
+    {
+      "source": "RAW_SAP.PROMO_ITEMS",
+      "field": "mapping_id",
+      "keys": "all business fields except mapping_id",
+      "applied": 2
+    }
+  ],
+  "v10_checks": {
+    "precision_anchors": [
+      {
+        "source": "RAW_SAP.EKKO",
+        "column": "po_id",
+        "new": 1,
+        "prior_failures": 3
+      },
+      {
+        "source": "RAW_SAP.MARA_VAR",
+        "column": "variant_id",
+        "new": 12,
+        "prior_failures": 27
+      },
+      {
+        "source": "RAW_LEGACY.ITMTAGS",
+        "column": "tag_id",
+        "new": 6,
+        "prior_failures": 24
+      },
+      {
+        "source": "RAW_SAP.PROMO_ITEMS",
+        "column": "mapping_id",
+        "new": 2,
+        "prior_failures": 13
+      },
+      {
+        "source": "RAW_GA.REVIEWS",
+        "column": "review_id",
+        "new": 19,
+        "prior_failures": 35
+      },
+      {
+        "source": "RAW_SFDC.FEEDBACK",
+        "column": "review_id",
+        "new": 11,
+        "prior_failures": 29
+      },
+      {
+        "source": "RAW_GA.USER_PROPS",
+        "column": "preference_id",
+        "new": 13,
+        "prior_failures": 39
+      },
+      {
+        "source": "RAW_SFDC.PREFERENCES",
+        "column": "preference_id",
+        "new": 17,
+        "prior_failures": 47
+      },
+      {
+        "source": "RAW_POS.TENDERS",
+        "column": "payment_id",
+        "new": 12,
+        "prior_failures": 49
+      },
+      {
+        "source": "RAW_POS.TRANS_LINES",
+        "column": "order_line_id",
+        "new": 23,
+        "prior_failures": 116
+      },
+      {
+        "source": "RAW_SAP.VBAP",
+        "column": "order_line_id",
+        "new": 16,
+        "prior_failures": 87
+      },
+      {
+        "source": "RAW_SAP.BKPF",
+        "column": "transaction_id",
+        "new": 17,
+        "prior_failures": 96
+      },
+      {
+        "source": "RAW_SAP.BSEG",
+        "column": "transaction_id",
+        "new": 22,
+        "prior_failures": 99
+      },
+      {
+        "source": "RAW_SAP.BSET",
+        "column": "tax_transaction_id",
+        "new": 83,
+        "prior_failures": 294
+      },
+      {
+        "source": "RAW_SAP.KNA1_ADDR",
+        "column": "address_id",
+        "new": 7,
+        "prior_failures": 37
+      },
+      {
+        "source": "RAW_SFDC.CONTACTS",
+        "column": "contact_id",
+        "new": 8,
+        "prior_failures": 22
+      },
+      {
+        "source": "RAW_SFDC.ORDER_NOTES",
+        "column": "note_id",
+        "new": 2,
+        "prior_failures": 23
+      },
+      {
+        "source": "RAW_LEGACY.ITMIMG",
+        "column": "image_id",
+        "new": 6,
+        "prior_failures": 45
+      },
+      {
+        "source": "RAW_SAP.PBIM",
+        "column": "forecast_id",
+        "new": 8,
+        "prior_failures": 44
+      },
+      {
+        "source": "RAW_SAP.VBAK",
+        "column": "order_id",
+        "new": 12,
+        "prior_failures": 53
+      },
+      {
+        "source": "RAW_GA.ECOM_TRANS",
+        "column": "order_id",
+        "new": 6,
+        "prior_failures": 46
+      },
+      {
+        "source": "RAW_POS.COUPON_USAGE",
+        "column": "redemption_id",
+        "new": 2,
+        "prior_failures": 12
+      },
+      {
+        "source": "RAW_GA.WISHLISTS",
+        "column": "wishlist_item_id",
+        "new": 9,
+        "prior_failures": 34
+      },
+      {
+        "source": "RAW_SAP.MARD",
+        "column": "inventory_id",
+        "new": 21,
+        "prior_failures": 65
+      },
+      {
+        "source": "RAW_WMS.INV_SNAPSHOT",
+        "column": "inventory_id",
+        "new": 31,
+        "prior_failures": 83
+      }
+    ],
+    "exact_capture_groups": [
+      {
+        "source": "RAW_LEGACY.POHDR",
+        "field": "po_id",
+        "values": 2,
+        "before": 3
+      },
+      {
+        "source": "RAW_SAP.EKPO",
+        "field": "po_line_id",
+        "values": 6,
+        "before": 6
+      },
+      {
+        "source": "RAW_WMS.LOCATIONS",
+        "field": "location_id",
+        "values": 2,
+        "before": 2
+      },
+      {
+        "source": "RAW_SAP.T001L",
+        "field": "location_id",
+        "values": 8,
+        "before": 8
+      },
+      {
+        "source": "RAW_SAP.PA0002",
+        "field": "employee_id",
+        "values": 2,
+        "before": 5
+      },
+      {
+        "source": "RAW_SAP.MARA_VAR",
+        "field": "variant_id",
+        "values": 6,
+        "before": 27
+      },
+      {
+        "source": "RAW_LEGACY.ITMTAGS",
+        "field": "tag_id",
+        "values": 12,
+        "before": 24
+      },
+      {
+        "source": "RAW_GA.PROMO_CODES",
+        "field": "coupon_id",
+        "values": 2,
+        "before": 4
+      },
+      {
+        "source": "RAW_SFDC.FEEDBACK",
+        "field": "review_id",
+        "values": 6,
+        "before": 29
+      },
+      {
+        "source": "RAW_GA.USER_PROPS",
+        "field": "preference_id",
+        "values": 12,
+        "before": 39
+      },
+      {
+        "source": "RAW_SFDC.PREFERENCES",
+        "field": "preference_id",
+        "values": 10,
+        "before": 47
+      },
+      {
+        "source": "RAW_POS.TENDERS",
+        "field": "payment_id",
+        "values": 24,
+        "before": 49
+      },
+      {
+        "source": "RAW_POS.TRANS_LINES",
+        "field": "order_line_id",
+        "values": 18,
+        "before": 116
+      },
+      {
+        "source": "RAW_SAP.VBAP",
+        "field": "order_line_id",
+        "values": 20,
+        "before": 87
+      },
+      {
+        "source": "RAW_SAP.BKPF",
+        "field": "transaction_id",
+        "values": 28,
+        "before": 96
+      },
+      {
+        "source": "RAW_SAP.BSEG",
+        "field": "transaction_id",
+        "values": 28,
+        "before": 99
+      },
+      {
+        "source": "RAW_SAP.BSET",
+        "field": "tax_transaction_id",
+        "values": 24,
+        "before": 294
+      },
+      {
+        "source": "RAW_SAP.KNA1_ADDR",
+        "field": "address_id",
+        "values": 12,
+        "before": 37
+      },
+      {
+        "source": "RAW_SFDC.CONTACTS",
+        "field": "contact_id",
+        "values": 2,
+        "before": 22
+      },
+      {
+        "source": "RAW_SFDC.ORDER_NOTES",
+        "field": "note_id",
+        "values": 4,
+        "before": 23
+      },
+      {
+        "source": "RAW_LEGACY.ITMIMG",
+        "field": "image_id",
+        "values": 22,
+        "before": 45
+      },
+      {
+        "source": "RAW_SAP.HRP1000",
+        "field": "assignment_id",
+        "values": 2,
+        "before": 6
+      },
+      {
+        "source": "RAW_SAP.PBIM",
+        "field": "forecast_id",
+        "values": 14,
+        "before": 44
+      },
+      {
+        "source": "RAW_SAP.VBAK",
+        "field": "order_id",
+        "values": 14,
+        "before": 53
+      },
+      {
+        "source": "RAW_GA.ECOM_TRANS",
+        "field": "order_id",
+        "values": 10,
+        "before": 46
+      },
+      {
+        "source": "RAW_POS.COUPON_USAGE",
+        "field": "redemption_id",
+        "values": 4,
+        "before": 12
+      },
+      {
+        "source": "RAW_SAP.CATSDB",
+        "field": "entry_id",
+        "values": 36,
+        "before": 104
+      },
+      {
+        "source": "RAW_GA.WISHLISTS",
+        "field": "wishlist_item_id",
+        "values": 6,
+        "before": 34
+      },
+      {
+        "source": "RAW_SAP.MARD",
+        "field": "inventory_id",
+        "values": 12,
+        "before": 65
+      },
+      {
+        "source": "RAW_WMS.INV_SNAPSHOT",
+        "field": "inventory_id",
+        "values": 18,
+        "before": 83
+      }
+    ],
+    "purchase_order_lookup": [
+      {
+        "source": "RAW_SAP.EKKO",
+        "field": "po_id",
+        "values": 2,
+        "before": 3
+      },
+      {
+        "source": "RAW_LEGACY.POHDR",
+        "field": "po_id",
+        "values": 1,
+        "before": 3
+      },
+      {
+        "source": "RAW_GA.PROMO_CODES",
+        "field": "coupon_id",
+        "values": 1,
+        "before": 4
+      }
+    ]
+  }
+}

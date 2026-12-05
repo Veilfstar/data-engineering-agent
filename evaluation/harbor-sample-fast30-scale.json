@@ -1,0 +1,275 @@
+{
+  "dataset": "snowflake-labs/data-eng-bench",
+  "revision": "74d4bcd4192e1959754f683841f9f602b8bc86e1",
+  "dataset_sha256": "adc334f98b69e92524353b4db3d75e9db18b08af6771c862d3caa6f2617f7ac1",
+  "population": 103,
+  "sample_size": 30,
+  "reference_scale": "Fast-30",
+  "allocation": "largest remainder using the official population by category",
+  "selection": "carry four previously graded cases, then rank unseen tasks by seeded SHA-256 within each category",
+  "seed": "data-eng-bench-full-platform-fast30-scale-v1",
+  "backend": "duckdb",
+  "experiment_group": "full_platform",
+  "rounds_for_new_cases": 1,
+  "previous_score_report": "workspaces/workbench-runtime/deepseek-harbor-full-platform-score.json",
+  "categories": {
+    "analytics": {
+      "population": 65,
+      "sample": 19,
+      "already_scored": 1,
+      "new": 18,
+      "sample_difficulty": {
+        "easy": 1,
+        "hard": 5,
+        "medium": 11,
+        "very_hard": 2
+      }
+    },
+    "development_and_bug_fixes": {
+      "population": 16,
+      "sample": 5,
+      "already_scored": 1,
+      "new": 4,
+      "sample_difficulty": {
+        "medium": 4,
+        "very_hard": 1
+      }
+    },
+    "dimensional_modeling_and_snapshots": {
+      "population": 9,
+      "sample": 2,
+      "already_scored": 1,
+      "new": 1,
+      "sample_difficulty": {
+        "hard": 1,
+        "medium": 1
+      }
+    },
+    "data_engineering": {
+      "population": 13,
+      "sample": 4,
+      "already_scored": 1,
+      "new": 3,
+      "sample_difficulty": {
+        "medium": 1,
+        "hard": 3
+      }
+    }
+  },
+  "cases": [
+    {
+      "category": "analytics",
+      "task": "dbt-daily-order-summary",
+      "difficulty": "easy",
+      "status": "carried",
+      "score_evidence": "workspaces/evaluations/b210371e669942169ad3ebb29857ebe5/harbor/2026-12-02__16-07-14/dbt-daily-order-summary__hZbtuQk/result.json",
+      "task_sha256": "a1c879cc96e2e0bc015b802099bbbdd3c48f2290813a2a1873ddf25aeae622c3"
+    },
+    {
+      "category": "development_and_bug_fixes",
+      "task": "dbt-fix-division-by-zero",
+      "difficulty": "medium",
+      "status": "carried",
+      "score_evidence": "workspaces/evaluations/3cb00164d21249839d90973269bcaa60/harbor/2026-12-03__10-17-41/dbt-fix-division-by-zero__kCoDFzH/result.json",
+      "task_sha256": "ba8c0e229c719510fa572dda5b2b2563ebddeed3cc841fb60e95fcf0e0f8e487"
+    },
+    {
+      "category": "dimensional_modeling_and_snapshots",
+      "task": "dbt-fix-customer-snapshot-and-build-dimension",
+      "difficulty": "hard",
+      "status": "carried",
+      "score_evidence": "workspaces/evaluations/94a4426e516b42b0b6fb9d0c8c4ea5a6/harbor/2026-12-03__10-21-35/dbt-fix-customer-snapshot-and-bu__UYWfXLX/result.json",
+      "task_sha256": "e052dc9adc4b5948fb577ca8976da25373fd725821e127e5b1998953d733a3eb"
+    },
+    {
+      "category": "data_engineering",
+      "task": "web-session-quality-scoring",
+      "difficulty": "medium",
+      "status": "carried",
+      "score_evidence": "workspaces/evaluations/532637439f754ec69dafad4bf14ad6de/harbor/2026-12-02__22-03-52/web-session-quality-scoring__iqPVBAm/result.json",
+      "task_sha256": "be5c7c8a2a13a3b1d4aa2d3f71df8b33ad18cf141efbcf41e4dcf3f78a9fe1b9"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-product-sales-velocity",
+      "difficulty": "hard",
+      "status": "to_run",
+      "task_sha256": "a39d09b58ef67598434c79f8ee141a2705b40f1ae11d0881fa6016a425521d49"
+    },
+    {
+      "category": "development_and_bug_fixes",
+      "task": "dbt-inventory-turnover-analysis",
+      "difficulty": "medium",
+      "status": "to_run",
+      "task_sha256": "98301e1c782e745bf736d003540fa6b64ec832f4a72f6eb49fc24d41ead510b3"
+    },
+    {
+      "category": "dimensional_modeling_and_snapshots",
+      "task": "dbt-fix-customer-ltv",
+      "difficulty": "medium",
+      "status": "to_run",
+      "task_sha256": "7776b5307ead0d3a952d1546aed907b0d49145f2efbcfa96184328ea1c872033"
+    },
+    {
+      "category": "data_engineering",
+      "task": "cohort-retention-matrix",
+      "difficulty": "hard",
+      "status": "to_run",
+      "task_sha256": "3690c033b55e9fd1e78da955760c7eeb4de1c1a31f4404771d636accb164f684"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-calculate-running-balance",
+      "difficulty": "medium",
+      "status": "to_run",
+      "task_sha256": "1bf15b36adff7e6c97567ed6e63fef76ae050acba76c63a0cd491e2c6ae9c750"
+    },
+    {
+      "category": "development_and_bug_fixes",
+      "task": "dbt-customer-lifecycle-journey",
+      "difficulty": "medium",
+      "status": "to_run",
+      "task_sha256": "d85d0ccfbbb8fb3d8efaefc2dff6039c309bdaf7d4d4896d1823788b3da7554e"
+    },
+    {
+      "category": "data_engineering",
+      "task": "deferred-revenue-recognition",
+      "difficulty": "hard",
+      "status": "to_run",
+      "task_sha256": "00acbe22f42275ae0c82fc2d71b3804e2fb5231810c3fd0d54ac9c0ceae0fd94"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-inventory-analysis",
+      "difficulty": "medium",
+      "status": "to_run",
+      "task_sha256": "d24cac1921fe1c5887e2ace766e3f404e76633edcd89405c2a11f0cfe50ac450"
+    },
+    {
+      "category": "development_and_bug_fixes",
+      "task": "dbt-payment-analytics",
+      "difficulty": "medium",
+      "status": "to_run",
+      "task_sha256": "defae6d6562256aa32e9fc9c91f296a93dc2c19b2b24450248cf298d108fa32d"
+    },
+    {
+      "category": "data_engineering",
+      "task": "workforce-analytics",
+      "difficulty": "hard",
+      "status": "to_run",
+      "task_sha256": "7c9a9a613fa1588e5f1aeca42470d9048bb0e1d617b2a6a6af8d56962d7908b2"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-supplier-scorecard",
+      "difficulty": "very_hard",
+      "status": "to_run",
+      "task_sha256": "83751be51ce55213015a6257d5efe7b2f6c98201064323b20f2ab3d99fd66a76"
+    },
+    {
+      "category": "development_and_bug_fixes",
+      "task": "promotional-lift-analysis",
+      "difficulty": "very_hard",
+      "status": "to_run",
+      "task_sha256": "8b5d178a45b06964978171e4ce35eaeafc693eb6652a6fac54dbb7f1aa6e1987"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-receivables-aging-buckets",
+      "difficulty": "hard",
+      "status": "to_run",
+      "task_sha256": "278aca6516d417426683ac2aa66e5f98643c847ee186dbc07fd247ce7b60a373"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-web-session-analytics",
+      "difficulty": "medium",
+      "status": "to_run",
+      "task_sha256": "0213c6b21cb9bfddc1a1e01251253fa578181b047d2366387ca1abeadaa967b0"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-order-interval-metrics",
+      "difficulty": "medium",
+      "status": "to_run",
+      "task_sha256": "83abafdea40a94fc0d4636fdf22ec5a79455f3f6ce36289976e9b746f44718ea"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-coupon-effectiveness",
+      "difficulty": "medium",
+      "status": "to_run",
+      "task_sha256": "63ed1d981bed80986aa3edb5929261576c33778a4b10600bb5060c1678f102c7"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-customer-cohort-retention",
+      "difficulty": "medium",
+      "status": "to_run",
+      "task_sha256": "7b0dca4342f9ef760c5d23d18e19d60a537dcb8bece7ca5da8fec28d4e541676"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-fix-email-attribution",
+      "difficulty": "medium",
+      "status": "to_run",
+      "task_sha256": "36811650ff05a40c789ed6fb427750c422a2e8775939053c91ad6b818763c8ca"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-customer-churn-early-warning",
+      "difficulty": "medium",
+      "status": "to_run",
+      "task_sha256": "77ae99bd2a3ea859be6a1d2a42854e095c6153d2dbcef449ddeb7080861d5a0b"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-customer-order-analytics",
+      "difficulty": "medium",
+      "status": "to_run",
+      "task_sha256": "9c5501197217869a355bb46f0bc55f1b36636cbaebe49dc7e7a840afb2c39846"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-rfm-customer-segmentation-2",
+      "difficulty": "medium",
+      "status": "to_run",
+      "task_sha256": "03a7338069156019b3221d89409d8f4669353092dc57560692e46ed94d59f904"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-customer-risk-scoring",
+      "difficulty": "hard",
+      "status": "to_run",
+      "task_sha256": "89c635b83017943036be52f9b735ad9c17a7d83b8adf067ab2ee4d3cd14d461e"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-loyalty-points-analysis",
+      "difficulty": "hard",
+      "status": "to_run",
+      "task_sha256": "3e495aadbe294ce44eab64d97ebd09fd5e0bc982d0cfa167bc2e77c63a3d3613"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-three-way-matching",
+      "difficulty": "hard",
+      "status": "to_run",
+      "task_sha256": "c158f1341a1bc3e0bdad855b899055e762ecaba100ca761f1247acf847d77520"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-customer-churn-cohorts",
+      "difficulty": "very_hard",
+      "status": "to_run",
+      "task_sha256": "81a4b88097fa7a2b187eef6c0b39ec52782d8983d8e014d508922b2c44f2e675"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-fix-cac-payback-waterfall",
+      "difficulty": "medium",
+      "status": "to_run",
+      "task_sha256": "107184cf3dbb6e48a78a2c0b82a437faeac31ea90e00cd954256caf448b2181f"
+    }
+  ]
+}

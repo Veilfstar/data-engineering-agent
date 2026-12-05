@@ -1,0 +1,19 @@
+version: "0.2.0.dev0"
+semantic_model:
+  - name: retail_warehousing
+    description: Warehouse entities in the pinned WMS source snapshot.
+    datasets:
+      - name: warehouses
+        source: RAW_WMS.WAREHOUSES
+        primary_key: [warehouse_id]
+        fields:
+          - name: warehouse_id
+            expression: {dialects: [{dialect: ANSI_SQL, expression: WAREHOUSE_ID}]}
+          - name: warehouse_type
+            expression: {dialects: [{dialect: ANSI_SQL, expression: "TRIM(WAREHOUSE_TYPE)"}]}
+          - name: country_code
+            expression: {dialects: [{dialect: ANSI_SQL, expression: "TRIM(COUNTRY_CODE)"}]}
+    metrics:
+      - name: source_warehouse_count
+        description: Count of warehouse entities in the pinned WMS source snapshot.
+        expression: {dialects: [{dialect: ANSI_SQL, expression: "COUNT(warehouses.warehouse_id)"}]}

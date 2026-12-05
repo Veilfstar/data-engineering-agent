@@ -1,0 +1,17 @@
+{
+  "manual_section": "8.1–8.8",
+  "status": "PASSED",
+  "checks": {
+    "concurrent_claims": 1,
+    "stale_commit_rejected": true,
+    "local_replan_reused_checked_source": true,
+    "cycle_and_unknown_dependency_rejected": true,
+    "unapproved_release_rejected": 409,
+    "unapproved_dashboard_rejected": 409
+  },
+  "inputs": {
+    "workspaces/workbench-runtime/scheduler-replan-verification.json": "41fec4f060a0c26ecedf30a46500722961fe4ba9d8c52fb4d1fe45232f2bc82f",
+    "workspaces/workbench-runtime/dual-domain-tool-registry.json": "55254361168c8fed6b8793c82d4815c59f020ce0cdafee1e0f5806f1432d3852",
+    "workspaces/workbench-runtime/airflow-recovery-evidence.json": "31ac6c883b6fc9fc56ce7fc91168f3ee137148c9d425fb60bb5caf0a4b836ac1"
+  }
+}

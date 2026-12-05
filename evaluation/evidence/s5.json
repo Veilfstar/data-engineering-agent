@@ -1,0 +1,27 @@
+{
+  "manual_section": "9.1–9.4",
+  "status": "PASSED",
+  "checks": {
+    "scope": "isolated-engineering-release",
+    "airflow_run": "manual__2026-11-30T03:00:00+08:00",
+    "rows": 146,
+    "idempotent_serving": true,
+    "superset_reads_published": true,
+    "astronomer_skills": [
+      "authoring-dags",
+      "debugging-dags",
+      "deploying-airflow",
+      "testing-dags",
+      "tracing-downstream-lineage",
+      "tracing-upstream-lineage"
+    ],
+    "recovery_verified": true,
+    "live_business_approval_pending": true
+  },
+  "inputs": {
+    "workspaces/lever-s5-current-proof/manifest-evidence.json": "80a69ebd84dece2d069ff883d2dd7b78b1658b389b11288207df3c5a02afa4be",
+    "workspaces/lever-s5-current-proof/airflow.log": "d92bdaff5fad72cf58952a02e8ccacb28d31df47b22d19e14439dac3ef17ec4a",
+    "workspaces/lever-s5-current-proof/serving-superset-evidence.json": "26550c9da31a323e0a51544bc831749f4e0c094614dc0dbc12d63b8feaa8c1ac",
+    "workspaces/workbench-runtime/airflow-recovery-evidence.json": "31ac6c883b6fc9fc56ce7fc91168f3ee137148c9d425fb60bb5caf0a4b836ac1"
+  }
+}

@@ -1,0 +1,52 @@
+{
+  "manual_section": "5.1–5.3",
+  "status": "PASSED",
+  "domains": {
+    "lever": {
+      "native_agent_ids": [
+        "explore",
+        "gen_sql",
+        "gen_table",
+        "gen_job",
+        "semantic_modeling",
+        "ask_metrics",
+        "ontology_analyst"
+      ],
+      "source_read_only": true,
+      "external_access_disabled": true,
+      "wrong_workspace_rejected": 403,
+      "wrong_datasource_rejected": 403,
+      "catalog_asset": "lever/lever/raw/requisition",
+      "catalog_version": "093291d6fd53544b2f82ed2d4d2625a3442435df7e604579be365c22b495980c"
+    },
+    "retail": {
+      "native_agent_ids": [
+        "explore",
+        "gen_sql",
+        "gen_table",
+        "gen_job",
+        "semantic_modeling",
+        "ask_metrics",
+        "ontology_analyst"
+      ],
+      "source_read_only": true,
+      "external_access_disabled": true,
+      "wrong_workspace_rejected": 403,
+      "wrong_datasource_rejected": 403,
+      "catalog_asset": "retail/retail/raw_wms/warehouses",
+      "catalog_version": "bd2bb1b3a7cf62aa94c191527aa30db5bf415aea97db718a1e0c11c59fc2ec2d"
+    }
+  },
+  "standard_results_from_live_workflows": {
+    "lever": "49375d52-313d-41f9-a6e1-91b71587c213",
+    "retail": "5fe2f4f1-97e8-4599-ac4b-a8681283a6d8"
+  },
+  "expired_lease_rejected": true,
+  "read_contract_cannot_schedule_writer": true,
+  "anonymous_registry_access_rejected": 401,
+  "inputs": {
+    "workspaces/workbench-runtime/datus-reviewed-context.json": "3ef426c3f96f6b81dab9b634d090a91c49206752da1434e1110fae3da8e9428a",
+    "workspaces/workbench-runtime/dual-domain-tool-registry.json": "55254361168c8fed6b8793c82d4815c59f020ce0cdafee1e0f5806f1432d3852",
+    "workspaces/workbench-runtime/scheduler-replan-verification.json": "41fec4f060a0c26ecedf30a46500722961fe4ba9d8c52fb4d1fe45232f2bc82f"
+  }
+}

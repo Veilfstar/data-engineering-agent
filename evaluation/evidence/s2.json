@@ -1,0 +1,40 @@
+{
+  "manual_section": "6.1–6.5",
+  "status": "PASSED",
+  "published_domains": {
+    "lever": {
+      "semantic_version": "087f2ef9068b283329b964db2839f33d60edd29f4764ec1dc59c2822dad0dc45",
+      "verified_source_metric": 200,
+      "approved_sql_consumed_by": "49375d52-313d-41f9-a6e1-91b71587c213",
+      "revision": 3
+    },
+    "retail": {
+      "semantic_version": "a0d38765fbecdebeb900557fa0993a2669cf9552dddc40148d4926fd0b6fa35d",
+      "verified_source_metric": 5,
+      "approved_sql_consumed_by": "5fe2f4f1-97e8-4599-ac4b-a8681283a6d8",
+      "revision": 2
+    }
+  },
+  "aviation": {
+    "flights": 13,
+    "ontology_paths": [
+      "Flight.arrives_at",
+      "Flight.departs_from",
+      "Flight.follows_route.destination",
+      "Flight.follows_route.origin"
+    ],
+    "status": "PASSED"
+  },
+  "wren": {
+    "overall": 1,
+    "by_status": 3,
+    "unsupported_uses_dosi": true
+  },
+  "inputs": {
+    "workspaces/workbench-runtime/semantic-knowledge-review.json": "98087e0181347a8fe15daf10d27952e23a7b1c99bf690d908ba55cc10043874d",
+    "workspaces/workbench-runtime/datus-reviewed-context.json": "3ef426c3f96f6b81dab9b634d090a91c49206752da1434e1110fae3da8e9428a",
+    "workspaces/workbench-runtime/reviewed-knowledge-workflows.json": "51b41457faf058167c63c2cfc3f458d22bebc701a0cfb08bc5b242be51af08b2",
+    "workspaces/workbench-runtime/dosi-aviation-smoke.json": "070f515c6ee30682fe5c84181e7c1fec0b5b01015d7b5c494e6155bf16425a09",
+    "workspaces/workbench-runtime/wren-review-evidence.json": "e6af5f4f3adb563af88b41a854dee980751020c02660e59f7c09ab1fe946b9dd"
+  }
+}

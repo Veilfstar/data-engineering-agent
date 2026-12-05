@@ -1,0 +1,26 @@
+{
+  "status": "PASSED",
+  "manual_section": "10.1–10.4",
+  "checks": {
+    "views": [
+      "workflow",
+      "scripts",
+      "assets",
+      "quality",
+      "semantics",
+      "jobs",
+      "evaluation",
+      "agent"
+    ],
+    "native_agent_entries": 2,
+    "workbench_sse": true,
+    "retail_rows": 5,
+    "retail_dbt_checks": 7,
+    "airflow_same_checked_sql": true
+  },
+  "inputs": {
+    "workspaces/workbench-runtime/s6-current-workbench.json": "96212a91c1a1b8e96ebfbd44c99021c7fcb9eeb26ba33dc6007bb28ff2735a6e",
+    "workspaces/workbench-runtime/lever-release-ready.json": "5214e5cf03793e98ef9fed364bfe4208872a292dcc715b14e5f28d0271a56628",
+    "workspaces/workbench-runtime/semantic-knowledge-review.json": "98087e0181347a8fe15daf10d27952e23a7b1c99bf690d908ba55cc10043874d"
+  }
+}

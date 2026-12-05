@@ -1,0 +1,3 @@
+867721337fdadf812e24efbd3c08b2f5fb3573a5d7d5188d44612155a0f84dfb  datus-de-lever-quickstart-v1.zip
+b42c4292fdc25e8851fe48d46c69f9912880f994758da53612cf5e46de317a89  datus-data-engineering-quickstart-stack-v1.zip
+093291d6fd53544b2f82ed2d4d2625a3442435df7e604579be365c22b495980c  datus-de-lever-quickstart/lever_start.duckdb

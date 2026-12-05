@@ -1,0 +1,196 @@
+stg_ga__ecom_trans:
+  path: models\staging\ga\stg_ga__ecom_trans.sql
+  column: order_id
+  test: unique_stg_ga__ecom_trans_order_id
+stg_ga__promo_codes:
+  path: models\staging\ga\stg_ga__promo_codes.sql
+  column: coupon_id
+  test: unique_stg_ga__promo_codes_coupon_id
+stg_ga__reviews:
+  path: models\staging\ga\stg_ga__reviews.sql
+  column: review_id
+  test: unique_stg_ga__reviews_review_id
+stg_ga__user_props:
+  path: models\staging\ga\stg_ga__user_props.sql
+  column: preference_id
+  test: unique_stg_ga__user_props_preference_id
+stg_ga__wishlists:
+  path: models\staging\ga\stg_ga__wishlists.sql
+  column: wishlist_item_id
+  test: unique_stg_ga__wishlists_wishlist_item_id
+stg_legacy__catcod:
+  path: models\staging\legacy\stg_legacy__catcod.sql
+  column: category_id
+  test: unique_stg_legacy__catcod_category_id
+stg_legacy__ctrycod:
+  path: models\staging\legacy\stg_legacy__ctrycod.sql
+  column: country_id
+  test: unique_stg_legacy__ctrycod_country_id
+stg_legacy__itmimg:
+  path: models\staging\legacy\stg_legacy__itmimg.sql
+  column: image_id
+  test: unique_stg_legacy__itmimg_image_id
+stg_legacy__itmtags:
+  path: models\staging\legacy\stg_legacy__itmtags.sql
+  column: tag_id
+  test: unique_stg_legacy__itmtags_tag_id
+stg_legacy__podtl:
+  path: models\staging\legacy\stg_legacy__podtl.sql
+  column: po_line_id
+  test: unique_stg_legacy__podtl_po_line_id
+stg_legacy__pohdr:
+  path: models\staging\legacy\stg_legacy__pohdr.sql
+  column: po_id
+  test: unique_stg_legacy__pohdr_po_id
+stg_legacy__prclst:
+  path: models\staging\legacy\stg_legacy__prclst.sql
+  column: price_id
+  test: unique_stg_legacy__prclst_price_id
+stg_legacy__stscod:
+  path: models\staging\legacy\stg_legacy__stscod.sql
+  column: status_code_id
+  test: unique_stg_legacy__stscod_status_code_id
+stg_pos__coupon_usage:
+  path: models\staging\pos\stg_pos__coupon_usage.sql
+  column: redemption_id
+  test: unique_stg_pos__coupon_usage_redemption_id
+stg_pos__tenders:
+  path: models\staging\pos\stg_pos__tenders.sql
+  column: payment_id
+  test: unique_stg_pos__tenders_payment_id
+stg_pos__trans_lines:
+  path: models\staging\pos\stg_pos__trans_lines.sql
+  column: order_line_id
+  test: unique_stg_pos__trans_lines_order_line_id
+stg_sap__bkpf:
+  path: models\staging\sap\stg_sap__bkpf.sql
+  column: transaction_id
+  test: unique_stg_sap__bkpf_transaction_id
+stg_sap__bseg:
+  path: models\staging\sap\stg_sap__bseg.sql
+  column: transaction_id
+  test: unique_stg_sap__bseg_transaction_id
+stg_sap__brand_master:
+  path: models\staging\sap\stg_sap__brand_master.sql
+  column: brand_id
+  test: unique_stg_sap__brand_master_brand_id
+stg_sap__bset:
+  path: models\staging\sap\stg_sap__bset.sql
+  column: tax_transaction_id
+  test: unique_stg_sap__bset_tax_transaction_id
+stg_sap__catsdb:
+  path: models\staging\sap\stg_sap__catsdb.sql
+  column: entry_id
+  test: unique_stg_sap__catsdb_entry_id
+stg_sap__ekko:
+  path: models\staging\sap\stg_sap__ekko.sql
+  column: po_id
+  test: unique_stg_sap__ekko_po_id
+stg_sap__ekpo:
+  path: models\staging\sap\stg_sap__ekpo.sql
+  column: po_line_id
+  test: unique_stg_sap__ekpo_po_line_id
+stg_sap__hrp1000:
+  path: models\staging\sap\stg_sap__hrp1000.sql
+  column: assignment_id
+  test: unique_stg_sap__hrp1000_assignment_id
+stg_sap__kna1_addr:
+  path: models\staging\sap\stg_sap__kna1_addr.sql
+  column: address_id
+  test: unique_stg_sap__kna1_addr_address_id
+stg_sap__mara_var:
+  path: models\staging\sap\stg_sap__mara_var.sql
+  column: variant_id
+  test: unique_stg_sap__mara_var_variant_id
+stg_sap__mard:
+  path: models\staging\sap\stg_sap__mard.sql
+  column: inventory_id
+  test: unique_stg_sap__mard_inventory_id
+stg_sap__migo:
+  path: models\staging\sap\stg_sap__migo.sql
+  column: transfer_id
+  test: unique_stg_sap__migo_transfer_id
+stg_sap__pa0001:
+  path: models\staging\sap\stg_sap__pa0001.sql
+  column: employee_id
+  test: unique_stg_sap__pa0001_employee_id
+stg_sap__pa0002:
+  path: models\staging\sap\stg_sap__pa0002.sql
+  column: employee_id
+  test: unique_stg_sap__pa0002_employee_id
+stg_sap__pbim:
+  path: models\staging\sap\stg_sap__pbim.sql
+  column: forecast_id
+  test: unique_stg_sap__pbim_forecast_id
+stg_sap__pc2:
+  path: models\staging\sap\stg_sap__pc2.sql
+  column: payroll_run_id
+  test: unique_stg_sap__pc2_payroll_run_id
+stg_sap__promo:
+  path: models\staging\sap\stg_sap__promo.sql
+  column: promotion_id
+  test: unique_stg_sap__promo_promotion_id
+stg_sap__promo_items:
+  path: models\staging\sap\stg_sap__promo_items.sql
+  column: mapping_id
+  test: unique_stg_sap__promo_items_mapping_id
+stg_sap__t001l:
+  path: models\staging\sap\stg_sap__t001l.sql
+  column: location_id
+  test: unique_stg_sap__t001l_location_id
+stg_sap__t002:
+  path: models\staging\sap\stg_sap__t002.sql
+  column: language_code
+  test: unique_stg_sap__t002_language_code
+stg_sap__t005:
+  path: models\staging\sap\stg_sap__t005.sql
+  column: country_id
+  test: unique_stg_sap__t005_country_id
+stg_sap__tcurc:
+  path: models\staging\sap\stg_sap__tcurc.sql
+  column: currency_code
+  test: unique_stg_sap__tcurc_currency_code
+stg_sap__vbak:
+  path: models\staging\sap\stg_sap__vbak.sql
+  column: order_id
+  test: unique_stg_sap__vbak_order_id
+stg_sap__vbap:
+  path: models\staging\sap\stg_sap__vbap.sql
+  column: order_line_id
+  test: unique_stg_sap__vbap_order_line_id
+stg_sfdc__contacts:
+  path: models\staging\sfdc\stg_sfdc__contacts.sql
+  column: contact_id
+  test: unique_stg_sfdc__contacts_contact_id
+stg_sfdc__feedback:
+  path: models\staging\sfdc\stg_sfdc__feedback.sql
+  column: review_id
+  test: unique_stg_sfdc__feedback_review_id
+stg_sfdc__order_notes:
+  path: models\staging\sfdc\stg_sfdc__order_notes.sql
+  column: note_id
+  test: unique_stg_sfdc__order_notes_note_id
+stg_sfdc__preferences:
+  path: models\staging\sfdc\stg_sfdc__preferences.sql
+  column: preference_id
+  test: unique_stg_sfdc__preferences_preference_id
+stg_wms__cycle_counts:
+  path: models\staging\wms\stg_wms__cycle_counts.sql
+  column: count_id
+  test: unique_stg_wms__cycle_counts_count_id
+stg_wms__inv_snapshot:
+  path: models\staging\wms\stg_wms__inv_snapshot.sql
+  column: inventory_id
+  test: unique_stg_wms__inv_snapshot_inventory_id
+stg_wms__locations:
+  path: models\staging\wms\stg_wms__locations.sql
+  column: location_id
+  test: unique_stg_wms__locations_location_id
+stg_wms__transfers:
+  path: models\staging\wms\stg_wms__transfers.sql
+  column: transfer_id
+  test: unique_stg_wms__transfers_transfer_id
+stg_sap__t006:
+  path: models\staging\sap\stg_sap__t006.sql
+  column: uom_code
+  test: unique_stg_sap__t006_uom_code

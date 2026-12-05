@@ -1,0 +1,29 @@
+version: "0.2.0.dev0"
+semantic_model:
+  - name: lever_recruitment_summary
+    description: One row per requisition accepted by the Lever staging contract.
+    datasets:
+      - name: requisition_summary
+        source: marts.lever__requisition_enhanced
+        primary_key: [requisition_id]
+        fields:
+          - name: requisition_id
+            expression: {dialects: [{dialect: ANSI_SQL, expression: requisition_id}]}
+          - name: team
+            expression: {dialects: [{dialect: ANSI_SQL, expression: team}]}
+          - name: status
+            expression: {dialects: [{dialect: ANSI_SQL, expression: status}]}
+          - name: count_postings
+            expression: {dialects: [{dialect: ANSI_SQL, expression: count_postings}]}
+          - name: count_offers
+            expression: {dialects: [{dialect: ANSI_SQL, expression: count_offers}]}
+    metrics:
+      - name: requisition_count
+        description: One count per requisition accepted by the data contract.
+        expression: {dialects: [{dialect: ANSI_SQL, expression: "COUNT(requisition_summary.requisition_id)"}]}
+      - name: requisition_posting_links
+        description: Number of posting association rows, preserving upstream contract semantics.
+        expression: {dialects: [{dialect: ANSI_SQL, expression: "SUM(requisition_summary.count_postings)"}]}
+      - name: requisition_offer_links
+        description: Number of offer association rows, preserving upstream contract semantics.
+        expression: {dialects: [{dialect: ANSI_SQL, expression: "SUM(requisition_summary.count_offers)"}]}

@@ -1,0 +1,26 @@
+agent:
+  home: /root/.datus
+  project_name: retail
+  sql_read_only: true
+  models:
+    bailian_free:
+      type: openai
+      base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
+      api_key: ${BAILIAN_PROJECT_KEY}
+      model: ${BAILIAN_CHAT_MODEL:-qwen3.8-max-0902}
+      enable_thinking: false
+  permissions:
+    profile: normal
+  agentic_nodes:
+    explore:
+      node_class: explore
+      description: Read-only exploration of the configured datasource.
+      max_turns: 12
+  services:
+    datasources:
+      retail:
+        type: duckdb
+        uri: duckdb:////retail-source/retail.duckdb
+        read_only: true
+        enable_external_access: false
+        default: true

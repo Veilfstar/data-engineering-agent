@@ -1,0 +1,2 @@
+bd2bb1b3a7cf62aa94c191527aa30db5bf415aea97db718a1e0c11c59fc2ec2d  base-image/database/retail.duckdb
+ghcr.io/snowflake-labs/data-eng-bench-base:1.0.0@sha256:29bcb90579ecc8fc0dbb0d658b2a938374ac057ff816c78746520d48ed1edb09

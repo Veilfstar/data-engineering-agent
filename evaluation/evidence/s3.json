@@ -1,0 +1,22 @@
+{
+  "manual_section": "7.1–7.4",
+  "status": "PASSED",
+  "checks": {
+    "lever_models": 54,
+    "lever_quality_rules_passed": 136,
+    "replay_differences": 0,
+    "retail_model_builds": 2332,
+    "retail_wms_checks": 7,
+    "verified_source_hashes": {
+      "lever": "093291d6fd53544b2f82ed2d4d2625a3442435df7e604579be365c22b495980c",
+      "retail": "bd2bb1b3a7cf62aa94c191527aa30db5bf415aea97db718a1e0c11c59fc2ec2d"
+    },
+    "field_impact_includes_metrics_and_jobs": true
+  },
+  "inputs": {
+    "workspaces/workbench-runtime/lever-release-ready.json": "5214e5cf03793e98ef9fed364bfe4208872a292dcc715b14e5f28d0271a56628",
+    "workspaces/workbench-runtime/lever-lineage-impact.json": "8e8c046c11dd3ba0d31b67b58d35db96ca5e90d0908c5c152cb5d8537b3cce72",
+    "workspaces/workbench-runtime/retail-lineage-impact.json": "6181505f24c47a30d6f9797273d25e99c976732dcdb21def8f8fdd7cfac44706",
+    "workspaces/workbench-runtime/wren-review-evidence.json": "e6af5f4f3adb563af88b41a854dee980751020c02660e59f7c09ab1fe946b9dd"
+  }
+}

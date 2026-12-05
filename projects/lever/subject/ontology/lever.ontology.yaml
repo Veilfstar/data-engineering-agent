@@ -1,0 +1,18 @@
+version: 0.2.0.dev0
+name: LeverRecruiting
+ontology:
+  - concept: RecruitingUser
+    type: EntityType
+    identify_by: [id]
+    relationships:
+      - {name: id, roles: [{concept: String}], multiplicity: OneToOne}
+  - concept: Requisition
+    type: EntityType
+    identify_by: [id]
+    relationships:
+      - {name: id, roles: [{concept: String}], multiplicity: OneToOne}
+      - {name: team, roles: [{concept: String}], multiplicity: ManyToOne}
+      - {name: status, roles: [{concept: String}], multiplicity: ManyToOne}
+      - {name: creator, roles: [{concept: RecruitingUser}], multiplicity: ManyToOne}
+      - {name: owner, roles: [{concept: RecruitingUser}], multiplicity: ManyToOne}
+      - {name: hiring_manager, roles: [{concept: RecruitingUser}], multiplicity: ManyToOne}

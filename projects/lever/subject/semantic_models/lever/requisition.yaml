@@ -1,0 +1,51 @@
+version: "0.2.0.dev0"
+semantic_model:
+  - name: lever_recruiting
+    description: Lever hiring requisitions. This model uses the source requisition grain.
+    datasets:
+      - name: requisitions
+        source: raw.requisition
+        primary_key: [requisition_id]
+        fields:
+          - name: requisition_id
+            expression: {dialects: [{dialect: ANSI_SQL, expression: id}]}
+          - name: team
+            expression: {dialects: [{dialect: ANSI_SQL, expression: team}]}
+          - name: status
+            expression: {dialects: [{dialect: ANSI_SQL, expression: status}]}
+          - name: creator_id
+            expression: {dialects: [{dialect: ANSI_SQL, expression: creator_id}]}
+          - name: owner_id
+            expression: {dialects: [{dialect: ANSI_SQL, expression: owner_id}]}
+          - name: hiring_manager_id
+            expression: {dialects: [{dialect: ANSI_SQL, expression: hiring_manager_id}]}
+      - name: recruiting_users
+        source: raw.user
+        primary_key: [user_id]
+        fields:
+          - name: user_id
+            expression: {dialects: [{dialect: ANSI_SQL, expression: id}]}
+      - name: requisition_postings
+        source: raw.requisition_posting
+        fields:
+          - name: requisition_id
+            expression: {dialects: [{dialect: ANSI_SQL, expression: requisition_id}]}
+          - name: posting_id
+            expression: {dialects: [{dialect: ANSI_SQL, expression: posting_id}]}
+      - name: requisition_offers
+        source: raw.requisition_offer
+        fields:
+          - name: requisition_id
+            expression: {dialects: [{dialect: ANSI_SQL, expression: requisition_id}]}
+          - name: offer_id
+            expression: {dialects: [{dialect: ANSI_SQL, expression: offer_id}]}
+    relationships:
+      - {name: requisition_creator, from: requisitions, to: recruiting_users, from_columns: [creator_id], to_columns: [user_id]}
+      - {name: requisition_owner, from: requisitions, to: recruiting_users, from_columns: [owner_id], to_columns: [user_id]}
+      - {name: requisition_hiring_manager, from: requisitions, to: recruiting_users, from_columns: [hiring_manager_id], to_columns: [user_id]}
+      - {name: posting_requisition, from: requisition_postings, to: requisitions, from_columns: [requisition_id], to_columns: [requisition_id]}
+      - {name: offer_requisition, from: requisition_offers, to: requisitions, from_columns: [requisition_id], to_columns: [requisition_id]}
+    metrics:
+      - name: source_requisition_count
+        description: Number of source requisition records before contract filtering. Intended for development validation.
+        expression: {dialects: [{dialect: ANSI_SQL, expression: "COUNT(requisitions.requisition_id)"}]}

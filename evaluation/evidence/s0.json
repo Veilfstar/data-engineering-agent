@@ -1,0 +1,27 @@
+{
+  "manual_section": "4.4",
+  "status": "PASSED",
+  "lock_sha256": {
+    "locks/upstream-commits.txt": "1ed049eea08d101c4f480b9f314c982ebca7785cdecffbb63e8334e658b21268",
+    "locks/data-sha256.txt": "141860d0aa49ea159979c3adcc24a4c95d3b9ae4d389e1f5f2f3ee73daaf7b32",
+    "locks/agent-openapi.json": "0f30c6d61b44c47ff84b5e1c518d39fbbdf03f09bd546f654ff73d57b5581046",
+    "locks/retail-source.txt": "772ce3896eb291195ffa26fb1b064dd60c9fda0d8619755ad8a50a5f3a77f2af"
+  },
+  "sources": {
+    "lever": {
+      "source_sha256": "093291d6fd53544b2f82ed2d4d2625a3442435df7e604579be365c22b495980c",
+      "api_paths_verified": 70,
+      "catalog_table": "raw.requisition",
+      "columns": 20,
+      "isolated_copy_reset": true
+    },
+    "retail": {
+      "source_sha256": "bd2bb1b3a7cf62aa94c191527aa30db5bf415aea97db718a1e0c11c59fc2ec2d",
+      "api_paths_verified": 70,
+      "catalog_table": "RAW_WMS.WAREHOUSES",
+      "columns": 27,
+      "isolated_copy_reset": true
+    }
+  },
+  "workbench_and_metadata_http": 200
+}

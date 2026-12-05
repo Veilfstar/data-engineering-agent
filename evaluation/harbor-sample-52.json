@@ -1,0 +1,378 @@
+{
+  "dataset": "snowflake-labs/data-eng-bench",
+  "revision": "74d4bcd4192e1959754f683841f9f602b8bc86e1",
+  "dataset_sha256": "adc334f98b69e92524353b4db3d75e9db18b08af6771c862d3caa6f2617f7ac1",
+  "population": 103,
+  "sample_size": 52,
+  "coverage": 0.5048543689320388,
+  "allocation": "proportional allocation by largest remainder across four official categories",
+  "selection": "retain four established cases, then select remaining by seeded SHA-256 rank within each category",
+  "seed": "data-eng-bench-full-platform-v1-52",
+  "backend": "duckdb",
+  "experiment_group": "full_platform",
+  "rounds_for_new_cases": 1,
+  "previous_score_report": "workspaces/workbench-runtime/deepseek-harbor-full-platform-score.json",
+  "categories": {
+    "data_engineering": {
+      "population": 13,
+      "sample": 7,
+      "already_scored": 1,
+      "new": 6,
+      "sample_difficulty": {
+        "medium": 2,
+        "hard": 5
+      }
+    },
+    "analytics": {
+      "population": 65,
+      "sample": 33,
+      "already_scored": 1,
+      "new": 32,
+      "sample_difficulty": {
+        "easy": 2,
+        "hard": 14,
+        "medium": 14,
+        "very_hard": 3
+      }
+    },
+    "development_and_bug_fixes": {
+      "population": 16,
+      "sample": 8,
+      "already_scored": 1,
+      "new": 7,
+      "sample_difficulty": {
+        "medium": 6,
+        "very_hard": 1,
+        "hard": 1
+      }
+    },
+    "dimensional_modeling_and_snapshots": {
+      "population": 9,
+      "sample": 4,
+      "already_scored": 1,
+      "new": 3,
+      "sample_difficulty": {
+        "hard": 2,
+        "medium": 2
+      }
+    }
+  },
+  "cases": [
+    {
+      "category": "data_engineering",
+      "task": "web-session-quality-scoring",
+      "difficulty": "medium",
+      "status": "carried",
+      "score_evidence": "workspaces/evaluations/532637439f754ec69dafad4bf14ad6de/harbor/2026-12-02__22-03-52/web-session-quality-scoring__iqPVBAm/result.json"
+    },
+    {
+      "category": "data_engineering",
+      "task": "workforce-analytics",
+      "difficulty": "hard",
+      "status": "to_run"
+    },
+    {
+      "category": "data_engineering",
+      "task": "time-decay-attribution-model",
+      "difficulty": "hard",
+      "status": "to_run"
+    },
+    {
+      "category": "data_engineering",
+      "task": "marketing-campaigns-harbor",
+      "difficulty": "hard",
+      "status": "to_run"
+    },
+    {
+      "category": "data_engineering",
+      "task": "late-arriving-orders-reconciliation",
+      "difficulty": "hard",
+      "status": "to_run"
+    },
+    {
+      "category": "data_engineering",
+      "task": "payment-risk-scoring",
+      "difficulty": "medium",
+      "status": "to_run"
+    },
+    {
+      "category": "data_engineering",
+      "task": "pos-operations",
+      "difficulty": "hard",
+      "status": "to_run"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-daily-order-summary",
+      "difficulty": "easy",
+      "status": "carried",
+      "score_evidence": "workspaces/evaluations/b210371e669942169ad3ebb29857ebe5/harbor/2026-12-02__16-07-14/dbt-daily-order-summary__hZbtuQk/result.json"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-retail-task-07-cart-recovery",
+      "difficulty": "hard",
+      "status": "to_run"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-loyalty-points-analysis",
+      "difficulty": "hard",
+      "status": "to_run"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-receivables-aging-buckets",
+      "difficulty": "hard",
+      "status": "to_run"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-customer-acquisition-channel-performance",
+      "difficulty": "hard",
+      "status": "to_run"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-customer-risk-scoring",
+      "difficulty": "hard",
+      "status": "to_run"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-retail-task-04-market-roi",
+      "difficulty": "medium",
+      "status": "to_run"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-customer-ltv-fix",
+      "difficulty": "hard",
+      "status": "to_run"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-product-affinity",
+      "difficulty": "hard",
+      "status": "to_run"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-fix-repeat-purchase-cohort-revenue",
+      "difficulty": "medium",
+      "status": "to_run"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-abc-classification",
+      "difficulty": "medium",
+      "status": "to_run"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-customer-order-analytics",
+      "difficulty": "medium",
+      "status": "to_run"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-price-elasticity",
+      "difficulty": "hard",
+      "status": "to_run"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-channel-attribution-analysis",
+      "difficulty": "medium",
+      "status": "to_run"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-product-category-analytics",
+      "difficulty": "hard",
+      "status": "to_run"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-supplier-scorecard",
+      "difficulty": "very_hard",
+      "status": "to_run"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-customer-geographic",
+      "difficulty": "easy",
+      "status": "to_run"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-customer-lifetime-value",
+      "difficulty": "hard",
+      "status": "to_run"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-product-sales-velocity",
+      "difficulty": "hard",
+      "status": "to_run"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-inventory-analysis",
+      "difficulty": "medium",
+      "status": "to_run"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-test-orders-filter",
+      "difficulty": "medium",
+      "status": "to_run"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-fix-email-attribution",
+      "difficulty": "medium",
+      "status": "to_run"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-monthly-channel-revenue",
+      "difficulty": "hard",
+      "status": "to_run"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-rfm-customer-tiering",
+      "difficulty": "very_hard",
+      "status": "to_run"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-weekly-sales-growth",
+      "difficulty": "medium",
+      "status": "to_run"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-multicurrency-lifo",
+      "difficulty": "very_hard",
+      "status": "to_run"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-order-reconciliation",
+      "difficulty": "hard",
+      "status": "to_run"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-web-session-analytics",
+      "difficulty": "medium",
+      "status": "to_run"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-inventory-stockout-risk",
+      "difficulty": "medium",
+      "status": "to_run"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-customer-cross-sell-insights",
+      "difficulty": "hard",
+      "status": "to_run"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-fix-paid-search-attribution",
+      "difficulty": "medium",
+      "status": "to_run"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-rfm-customer-segmentation-2",
+      "difficulty": "medium",
+      "status": "to_run"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-calculate-running-balance",
+      "difficulty": "medium",
+      "status": "to_run"
+    },
+    {
+      "category": "development_and_bug_fixes",
+      "task": "dbt-fix-division-by-zero",
+      "difficulty": "medium",
+      "status": "carried",
+      "score_evidence": "workspaces/evaluations/3cb00164d21249839d90973269bcaa60/harbor/2026-12-03__10-17-41/dbt-fix-division-by-zero__kCoDFzH/result.json"
+    },
+    {
+      "category": "development_and_bug_fixes",
+      "task": "dbt-inventory-turnover-analysis",
+      "difficulty": "medium",
+      "status": "to_run"
+    },
+    {
+      "category": "development_and_bug_fixes",
+      "task": "promotional-lift-analysis",
+      "difficulty": "very_hard",
+      "status": "to_run"
+    },
+    {
+      "category": "development_and_bug_fixes",
+      "task": "dbt-multi-warehouse-stock-rebalance",
+      "difficulty": "hard",
+      "status": "to_run"
+    },
+    {
+      "category": "development_and_bug_fixes",
+      "task": "dbt-product-return-analysis",
+      "difficulty": "medium",
+      "status": "to_run"
+    },
+    {
+      "category": "development_and_bug_fixes",
+      "task": "dbt-campaign-roi-analysis",
+      "difficulty": "medium",
+      "status": "to_run"
+    },
+    {
+      "category": "development_and_bug_fixes",
+      "task": "dbt-warehouse-fulfillment-analytics",
+      "difficulty": "medium",
+      "status": "to_run"
+    },
+    {
+      "category": "development_and_bug_fixes",
+      "task": "dbt-customer-lifecycle-journey",
+      "difficulty": "medium",
+      "status": "to_run"
+    },
+    {
+      "category": "dimensional_modeling_and_snapshots",
+      "task": "dbt-fix-customer-snapshot-and-build-dimension",
+      "difficulty": "hard",
+      "status": "carried",
+      "score_evidence": "workspaces/evaluations/94a4426e516b42b0b6fb9d0c8c4ea5a6/harbor/2026-12-03__10-21-35/dbt-fix-customer-snapshot-and-bu__UYWfXLX/result.json"
+    },
+    {
+      "category": "dimensional_modeling_and_snapshots",
+      "task": "dbt-fix-daily-revenue",
+      "difficulty": "medium",
+      "status": "to_run"
+    },
+    {
+      "category": "dimensional_modeling_and_snapshots",
+      "task": "dbt-fix-category-revenue",
+      "difficulty": "hard",
+      "status": "to_run"
+    },
+    {
+      "category": "dimensional_modeling_and_snapshots",
+      "task": "dbt-fix-daily-cohorts",
+      "difficulty": "medium",
+      "status": "to_run"
+    }
+  ]
+}

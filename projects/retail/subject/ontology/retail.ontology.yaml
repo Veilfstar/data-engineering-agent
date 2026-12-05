@@ -1,0 +1,10 @@
+version: 0.2.0.dev0
+name: RetailWarehousing
+ontology:
+  - concept: Warehouse
+    type: EntityType
+    identify_by: [id]
+    relationships:
+      - {name: id, roles: [{concept: String}], multiplicity: OneToOne}
+      - {name: warehouse_type, roles: [{concept: String}], multiplicity: ManyToOne}
+      - {name: country_code, roles: [{concept: String}], multiplicity: ManyToOne}

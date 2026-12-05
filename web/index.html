@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Datus 数据开发工作台</title>
+  <link rel="stylesheet" href="/workbench.css">
+  <script type="module" src="/workbench.js"></script>
+</head>
+<body>
+  <!-- dev-header and header-tabs layout adapted from DataNote workspace.html (Apache-2.0). -->
+  <header class="dev-header">
+    <a class="logo" href="/">Datus <span>数据开发</span></a>
+    <nav class="header-tabs" aria-label="工作台" aria-controls="panel">
+      <button type="button" data-view="workflow" aria-current="page">需求与工作流</button>
+      <button type="button" data-view="scripts">SQL 版本</button>
+      <button type="button" data-view="assets">数据资产</button>
+      <button type="button" data-view="quality">质量检查</button>
+      <button type="button" data-view="semantics">业务语义</button>
+      <button type="button" data-view="jobs">调度运行</button>
+      <button type="button" data-view="evaluation">正式测评</button>
+      <button type="button" data-view="agent">Agent 对话</button>
+    </nav>
+  </header>
+  <main>
+    <section class="intro">
+      <div><h1>数据开发工作台</h1><p>查看任务依赖、执行记录和交付产物。</p></div>
+      <form id="login">
+        <label for="token">本地访问令牌</label>
+        <div class="input-row"><input id="token" type="password" required autocomplete="off"><button>连接</button></div>
+      </form>
+    </section>
+    <p id="server-entry">动态工作台请从 <a href="http://127.0.0.1:8010/">本机工作台服务</a> 打开。</p>
+    <p id="notice" role="status"></p>
+    <section id="panel" aria-label="当前页面">
+      <div id="workflow" class="workspace">
+        <aside>
+          <form id="create">
+            <h2>新建需求</h2>
+            <label>工作区<select name="project_id"><option value="lever">Lever 招聘</option><option value="retail">Retail 零售</option></select></label>
+            <label>运行方式<select name="mode"><option value="candidate">候选验证</option><option value="expanded">Lever 全分层候选（含机会粒度提案）</option><option value="validated">Lever 招聘需求发布门禁</option><option value="expanded_validated">Lever 全分层发布门禁</option><option value="retail_prepare" hidden disabled>Retail 全仓处理</option></select></label>
+            <label>需求<textarea name="goal" rows="4" required maxlength="4000"></textarea></label>
+            <button>创建工作流</button>
+          </form>
+          <h2>运行记录</h2>
+          <div id="runs"></div>
+        </aside>
+        <article>
+          <div class="section-title"><h2 id="run-title">工作流</h2><button id="refresh" type="button" class="secondary">刷新</button></div>
+          <div id="graph"></div>
+          <div id="evidence"></div>
+        </article>
+      </div>
+      <article id="dataset" hidden></article>
+      <section id="agent-panel" hidden aria-label="Agent 对话">
+        <div class="agent-toolbar">
+          <label>数据源
+            <select id="agent-project"><option value="lever">Lever 招聘</option><option value="retail">Retail 零售</option></select>
+          </label>
+          <a id="agent-open" href="/agent/lever" target="_blank" rel="noopener">在新标签页打开</a>
+        </div>
+        <iframe id="agent-frame" title="Datus 原生 Agent 对话"></iframe>
+      </section>
+    </section>
+  </main>
+  <dialog id="artifact-preview" aria-labelledby="artifact-preview-title">
+    <div class="section-title">
+      <h2 id="artifact-preview-title">产物预览</h2>
+      <form method="dialog"><button class="secondary">关闭</button></form>
+    </div>
+    <pre id="artifact-preview-content"></pre>
+  </dialog>
+  <dialog id="sql-draft" aria-labelledby="sql-draft-title">
+    <div class="section-title">
+      <h2 id="sql-draft-title">SQL 草稿</h2>
+      <form method="dialog"><button class="secondary">关闭</button></form>
+    </div>
+    <div id="sql-draft-editor"></div>
+  </dialog>
+</body>
+</html>

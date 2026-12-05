@@ -1,0 +1,37 @@
+{
+  "S0": {
+    "status": "PASSED",
+    "evidence": "evidence/s0.json",
+    "sha256": "8d7d19b903bd49f7f0692060aabb204dea738328b18c39ccda2b8a971a506c87"
+  },
+  "S1": {
+    "status": "PASSED",
+    "evidence": "evidence/s1.json",
+    "sha256": "2a14211e343c49bd22c6fa3b064846396d1ac8b6924c71a6571152ae29b1c341"
+  },
+  "S2": {
+    "status": "PASSED",
+    "evidence": "evidence/s2.json",
+    "sha256": "e087db50b283370379e2507ec7ff98bd5bf669006ca78bd9cd728b6e31f1bac9"
+  },
+  "S3": {
+    "status": "PASSED",
+    "evidence": "evidence/s3.json",
+    "sha256": "ec92129b45428ebf04bf773cfdb6f08f56e164b2d938e686d15f438930d5601e"
+  },
+  "S4": {
+    "status": "PASSED",
+    "evidence": "evidence/s4.json",
+    "sha256": "06f24e9c86f77a65b96f232a5bd76d35d486bd6ea8df8b6686881b7b35bffe0e"
+  },
+  "S5": {
+    "status": "PASSED",
+    "evidence": "evidence/s5.json",
+    "sha256": "1b49c1c3a0baaf1d837e77c8cc50dac39cc7a51d1379b4187ab2d9b5fa09a8d6"
+  },
+  "S6": {
+    "status": "PASSED",
+    "evidence": "evidence/s6.json",
+    "sha256": "f391aaa46fc6fc8dddfcc0943fb1816a219f8d00b97dd14a44b3f579c40bc266"
+  }
+}

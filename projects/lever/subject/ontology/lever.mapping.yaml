@@ -1,0 +1,32 @@
+version: 0.2.0.dev0
+name: LeverRecruitingDuckDB
+ontology_ref: {name: LeverRecruiting, iri: ./lever.ontology.yaml}
+semantic_model_ref: {name: lever_recruiting, iri: ../semantic_models/lever/requisition.yaml}
+concept_mappings:
+  - concept: RecruitingUser
+    object_mappings:
+      - referent_mappings:
+          - {relationship: id, expression: recruiting_users.user_id}
+  - concept: Requisition
+    object_mappings:
+      - referent_mappings:
+          - {relationship: id, expression: requisitions.requisition_id}
+    link_mappings:
+      - object_mapping:
+          referent_mappings:
+            - {relationship: id, expression: requisitions.requisition_id}
+        children:
+          - {relationship: team, object_mapping: {concept: String, expression: requisitions.team}}
+          - {relationship: status, object_mapping: {concept: String, expression: requisitions.status}}
+          - relationship: creator
+            object_mapping:
+              concept: RecruitingUser
+              referent_mappings: [{relationship: id, expression: requisitions.creator_id}]
+          - relationship: owner
+            object_mapping:
+              concept: RecruitingUser
+              referent_mappings: [{relationship: id, expression: requisitions.owner_id}]
+          - relationship: hiring_manager
+            object_mapping:
+              concept: RecruitingUser
+              referent_mappings: [{relationship: id, expression: requisitions.hiring_manager_id}]

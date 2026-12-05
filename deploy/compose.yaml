@@ -1,0 +1,174 @@
+name: data-agent-platform
+services:
+  datus:
+    image: data-agent-datus:0.4.3
+    build:
+      context: ../vendor/Datus-agent-main
+      dockerfile: ../../deploy/Agent.Dockerfile
+    environment: &datus-environment
+      BAILIAN_PROJECT_KEY: ${DASHSCOPE_API_KEY:-}
+      BAILIAN_EXHAUSTED_CHAT_MODELS: ${BAILIAN_EXHAUSTED_CHAT_MODELS:-}
+      FASTEMBED_CACHE_PATH: /fastembed
+      HF_HUB_OFFLINE: "1"
+    entrypoint: &datus-web-entry ["python", "/config/agent_web.py"]
+    command: ["--host", "0.0.0.0", "--config", "/config/agent.yml", "--datasource", "lever"]
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - ./agent.yml:/config/agent.yml:ro
+      - ./agent_web.py:/config/agent_web.py:ro
+      - ../platform_app/free_models.py:/config/free_models.py:ro
+      - ../workspaces/datus-web/dist:/chatbot-dist:ro
+      - ../projects/lever:/project:ro
+      - ../projects/lever/agent-config:/project/.datus:ro
+      - ../workspaces/lever/agent:/warehouse:ro
+      - ../workspaces/fastembed:/fastembed:ro
+      - datus-home:/root/.datus
+      - ../projects/shared/skills/requirement-intake:/root/.datus/skills/requirement-intake:ro
+  datus-retail:
+    profiles: ["retail"]
+    image: data-agent-datus:0.4.3
+    environment: *datus-environment
+    entrypoint: *datus-web-entry
+    command: ["--host", "0.0.0.0", "--config", "/config/agent.yml", "--datasource", "retail"]
+    ports:
+      - "127.0.0.1:${DATUS_RETAIL_PORT:-8001}:8000"
+    volumes:
+      - ./agent-retail.yml:/config/agent.yml:ro
+      - ./agent_web.py:/config/agent_web.py:ro
+      - ../platform_app/free_models.py:/config/free_models.py:ro
+      - ../workspaces/datus-web/dist:/chatbot-dist:ro
+      - ../projects/retail:/project:ro
+      - ../projects/retail/agent-config:/project/.datus:ro
+      - ../vendor/data-eng-bench/base-image/database:/retail-source:ro
+      - ../workspaces/fastembed:/fastembed:ro
+      - datus-retail-home:/root/.datus
+      - ../projects/shared/skills/requirement-intake:/root/.datus/skills/requirement-intake:ro
+  postgres:
+    profiles: ["metadata"]
+    image: postgres:17.7-bookworm
+    environment:
+      POSTGRES_DB: platform
+      POSTGRES_USER: platform
+      POSTGRES_PASSWORD: ${PLATFORM_DB_PASSWORD:-}
+    ports:
+      - "127.0.0.1:${PLATFORM_DB_PORT:-25439}:5432"
+    volumes:
+      - platform-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U platform -d platform"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+  airflow-data-init:
+    profiles: ["operations"]
+    image: data-agent-airflow:2.10.4
+    user: root
+    entrypoint: ["/usr/bin/install", "-d", "-o", "airflow", "-g", "root", "-m", "0770", "/opt/airflow/data"]
+    command: []
+    volumes:
+      - airflow-data:/opt/airflow/data
+  airflow:
+    profiles: ["operations"]
+    build:
+      context: .
+      dockerfile: Airflow.Dockerfile
+    image: data-agent-airflow:2.10.4
+    depends_on:
+      airflow-data-init:
+        condition: service_completed_successfully
+    environment:
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
+      AIRFLOW__API__AUTH_BACKENDS: airflow.api.auth.backend.basic_auth,airflow.api.auth.backend.session
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: sqlite:////opt/airflow/data/metadata/airflow.db
+      AIRFLOW__WEBSERVER__WORKERS: "1"
+      AIRFLOW__WEBSERVER__WEB_SERVER_MASTER_TIMEOUT: "300"
+      AIRFLOW__SCHEDULER__DAG_DIR_LIST_INTERVAL: "5"
+      AIRFLOW_PASSWORD: ${AIRFLOW_PASSWORD:-}
+      SERVING_DB_PASSWORD: ${SERVING_DB_PASSWORD:-}
+      PYTHONPATH: /platform
+      DBT_EXECUTABLE: /home/airflow/retail-dbt/bin/dbt
+      DBT_PACKAGES_FROM: /platform/retail-dbt-dependencies
+    volumes:
+      - ../platform_app:/platform/platform_app:ro
+      - ../projects/lever:/platform/projects/lever:ro
+      - ../projects/retail:/platform/projects/retail:ro
+      - ../data/datus-de-lever-quickstart:/platform/data/datus-de-lever-quickstart:ro
+      - ../vendor/data-eng-bench/base-image:/platform/vendor/data-eng-bench/base-image:ro
+      - ../workspaces/retail/dbt-dependencies:/platform/retail-dbt-dependencies:ro
+      - ${AIRFLOW_DAGS_HOST_DIR:-./airflow/dags}:/opt/airflow/dags:ro
+      - ${LEVER_RELEASES_HOST_DIR:-../workspaces/releases/lever}:/platform/releases/lever:ro
+      - airflow-data:/opt/airflow/data
+    command:
+      - bash
+      - -ec
+      - |
+        test -n "$$AIRFLOW_PASSWORD"
+        mkdir -p /opt/airflow/data/metadata
+        rm -f -- /opt/airflow/airflow-webserver.pid
+        airflow db migrate
+        if ! airflow users list -o json | grep -q '"username": "dataagent"'; then
+          airflow users create --username dataagent --password "$$AIRFLOW_PASSWORD" --firstname Data --lastname Agent --role Admin --email dataagent@example.invalid
+        fi
+        exec airflow standalone
+    ports:
+      - "127.0.0.1:${AIRFLOW_PORT:-28080}:8080"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import json, urllib.request; data=json.load(urllib.request.urlopen('http://127.0.0.1:8080/health',timeout=4)); assert data['metadatabase']['status']=='healthy' and data['scheduler']['status']=='healthy'"]
+      start_period: 60s
+      interval: 10s
+      timeout: 5s
+      retries: 12
+  serving:
+    profiles: ["bi"]
+    image: postgres:17.7-bookworm
+    environment:
+      POSTGRES_DB: serving
+      POSTGRES_USER: serving
+      POSTGRES_PASSWORD: ${SERVING_DB_PASSWORD:-}
+    ports:
+      - "127.0.0.1:${SERVING_DB_PORT:-25440}:5432"
+    volumes:
+      - serving-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U serving -d serving"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+  superset:
+    profiles: ["bi"]
+    image: apache/superset:4.1.2
+    user: root
+    depends_on:
+      serving:
+        condition: service_healthy
+    environment:
+      SUPERSET_SECRET_KEY: ${SUPERSET_SECRET_KEY:-}
+      SUPERSET_ADMIN_PASSWORD: ${SUPERSET_ADMIN_PASSWORD:-}
+      SERVING_DB_PASSWORD: ${SERVING_DB_PASSWORD:-}
+      SUPERSET_CONFIG_PATH: /app/pythonpath/platform_config.py
+    volumes:
+      - ./superset.py:/app/pythonpath/platform_config.py:ro
+      - superset-home:/app/superset_home
+    ports:
+      - "127.0.0.1:${SUPERSET_PORT:-28088}:8088"
+    command:
+      - /bin/bash
+      - -ec
+      - |
+        test -n "$$SUPERSET_SECRET_KEY" && test -n "$$SUPERSET_ADMIN_PASSWORD"
+        python -m pip install --no-cache-dir psycopg2-binary==2.9.10
+        superset db upgrade
+        if ! superset fab list-users | grep -q 'username:dataagent'; then
+          superset fab create-admin --username dataagent --password "$$SUPERSET_ADMIN_PASSWORD" --firstname Data --lastname Agent --email dataagent@example.invalid
+        fi
+        superset init
+        exec superset run -p 8088 -h 0.0.0.0 --with-threads
+volumes:
+  superset-home:
+  datus-home:
+  datus-retail-home:
+  platform-db:
+  airflow-data:
+  serving-db:

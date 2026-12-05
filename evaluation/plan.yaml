@@ -1,0 +1,58 @@
+protocol: 1
+agent_source: af5774974a20aba72350a9eee4376652bb020946
+default_rounds: 3
+primary_suite:
+  suite: harbor
+  name: Data-Eng-Bench Retail 4 题
+  upstream_subset: vendor/data-eng-bench/configs/fast-30.txt
+  database: duckdb
+  rounds: 1
+  groups:
+    - native_datus
+    - full_platform
+  tasks:
+    - dbt-daily-order-summary
+    - dbt-fix-division-by-zero
+    - dbt-fix-customer-snapshot-and-build-dimension
+    - web-session-quality-scoring
+groups:
+  - native_datus
+  - full_platform
+  - ablation_ontology
+  - ablation_contract
+  - ablation_scheduler
+  - ablation_memory
+suites:
+  bird:
+    evaluator: datus-agent eval
+    dataset: bird_dev
+  dacomp_de_impl:
+    evaluator: DAComp/dacomp-de/evaluation_suite/evaluate.py
+    score: cfs
+  dacomp_de_evol:
+    evaluator: DAComp/dacomp-de/evaluation_suite/evaluate.py
+    score: cfs
+  dacomp_de_arch:
+    evaluator: DAComp/dacomp-de/evaluation_suite_arch/evaluate.py
+    score: official rubric
+  dacomp_da:
+    evaluator: DAComp/dacomp-da/evaluation_suite/llm_judge.py
+    score: official rubric and GSB
+  data_eng_bench:
+    evaluator: Harbor and the dataset verifier
+    score: pass rate per task
+  ontology:
+    evaluator: native Dosi, fixed role and metric expectations
+  scheduler:
+    evaluator: dependencies, concurrency, recovery and blocked releases
+  governance:
+    evaluator: reviewed lineage edges and versioned quality cases
+  quality:
+    evaluator: independent rule coverage and anomaly evidence
+  dataops:
+    evaluator: Airflow failure and recovery evidence
+development:
+  bird: [0, 1]
+  lever: Official Lever Quickstart v1
+  retail: Official retail project, stg_wms__warehouses development case
+  ontology: Datus aviation example for interface smoke tests

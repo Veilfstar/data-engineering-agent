@@ -1,0 +1,16 @@
+version: 0.2.0.dev0
+name: RetailWarehousingDuckDB
+ontology_ref: {name: RetailWarehousing, iri: ./retail.ontology.yaml}
+semantic_model_ref: {name: retail_warehousing, iri: ../semantic_models/retail/warehouses.yaml}
+concept_mappings:
+  - concept: Warehouse
+    object_mappings:
+      - referent_mappings:
+          - {relationship: id, expression: warehouses.warehouse_id}
+    link_mappings:
+      - object_mapping:
+          referent_mappings:
+            - {relationship: id, expression: warehouses.warehouse_id}
+        children:
+          - {relationship: warehouse_type, object_mapping: {concept: String, expression: warehouses.warehouse_type}}
+          - {relationship: country_code, object_mapping: {concept: String, expression: warehouses.country_code}}

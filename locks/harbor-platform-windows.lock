@@ -1,0 +1,10 @@
+# Platform scheduler dependencies for Harbor's full and ablation groups.
+alembic==1.16.5
+duckdb==1.5.2
+greenlet==3.5.6
+mako==1.4.3
+networkx==3.7
+psycopg==3.3.9
+psycopg-binary==3.3.9
+sqlalchemy==2.0.44
+sqlglot==30.35.0

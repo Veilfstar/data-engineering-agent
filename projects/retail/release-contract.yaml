@@ -1,0 +1,30 @@
+version: 12
+upstream_source_repair_sha256: 043c2dc2eacfaaf6886494669082fab32f3d75e1ec9355af4e13a1e49b178cd1
+status_dictionary:
+  model: stg_legacy__stscod
+  source_key: status_code_id
+  entity_column: entity_type
+  candidate_model: platform_legacy_status_by_entity
+  key: [entity_scope, status_code_id]
+  check: platform_legacy_status_entity_key
+  replacement: entity_scoped_key
+transaction_times:
+  cancelled_at:
+    not_applicable_statuses: [completed, delivered, shipped, pending, confirmed, processing]
+  delivered_at:
+    not_applicable_statuses: [cancelled, shipped, pending, confirmed, processing]
+  shipped_at:
+    not_applicable_statuses: [cancelled, pending, confirmed, processing]
+order_statuses: [cancelled, completed, confirmed, delivered, pending, processing, shipped]
+employee_termination:
+  not_applicable_statuses: [active, a, on_leave, o, retired, r]
+verification_time:
+  not_applicable_flags: ['0', 'false', 'n']
+review_moderation:
+  not_applicable_statuses: [pending]
+product_msrp:
+  missing_value_severity: warn
+assignment_end_date:
+  open_assignment_source: HR.EMPLOYEE_POSITIONS
+reference_repairs:
+  corrections_sha256: 5715857ba454b1c8fca3736646907f5f375bb1fd3758ac5e8cc335bf80777c86

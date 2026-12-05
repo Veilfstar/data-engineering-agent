@@ -1,0 +1,252 @@
+{
+  "benchmark": "Data-Eng-Bench",
+  "evaluator": "Harbor",
+  "model": "deepseek-flash",
+  "group": "full_platform",
+  "scope": "Cumulative pass after iterative fixes and retries; custom fixed sample",
+  "passed": 30,
+  "sample_size": 30,
+  "sample_sha256": "4dcef6600350706ff4ab8a8d1954d0753902ce15509ad27b0261f0cf7d03ac62",
+  "results": [
+    {
+      "task": "dbt-daily-order-summary",
+      "category": "analytics",
+      "reward": 1.0,
+      "result_id": "b210371e-6699-4216-9ad3-ebb29857ebe5",
+      "passing_run_tokens": 183703,
+      "harness_sha256": "a51d7752b07d0ad9e5883a7781c57d93c97247afcfa14b18960f43495c72f30f"
+    },
+    {
+      "task": "web-session-quality-scoring",
+      "category": "data_engineering",
+      "reward": 1.0,
+      "result_id": "53263743-9f75-4ec6-9daf-ad4bf14ad6de",
+      "passing_run_tokens": 236568,
+      "harness_sha256": "cb6f969bfa1977681dcf682d361a9f4e7b2f12d670e3b52bc573437ae11664ee"
+    },
+    {
+      "task": "dbt-fix-division-by-zero",
+      "category": "development_and_bug_fixes",
+      "reward": 1.0,
+      "result_id": "3cb00164-d212-4983-9d90-973269bcaa60",
+      "passing_run_tokens": 73723,
+      "harness_sha256": "1dfc1c8ab317ab336a79883eadab0e849faa70da08a043454f4e15d5f262ec9e"
+    },
+    {
+      "task": "dbt-fix-customer-snapshot-and-build-dimension",
+      "category": "dimensional_modeling_and_snapshots",
+      "reward": 1.0,
+      "result_id": "94a4426e-516b-42b0-b6fb-9d0c8c4ea5a6",
+      "passing_run_tokens": 91287,
+      "harness_sha256": "1dfc1c8ab317ab336a79883eadab0e849faa70da08a043454f4e15d5f262ec9e"
+    },
+    {
+      "task": "dbt-product-sales-velocity",
+      "category": "analytics",
+      "reward": 1.0,
+      "result_id": "e4696236-f5b0-4710-9f77-d4e0fab11b91",
+      "passing_run_tokens": 274168,
+      "harness_sha256": "56683dd0663aad6681373d92cfc76c2d68eaca3092bfacc482f7aa6bc34c5fdb"
+    },
+    {
+      "task": "dbt-inventory-turnover-analysis",
+      "category": "development_and_bug_fixes",
+      "reward": 1.0,
+      "result_id": "d0fa100b-20f1-486c-b886-66cb08dc8753",
+      "passing_run_tokens": 314169,
+      "harness_sha256": "31bd096cc95712488156416e969814b0eb84d7c36d458814e0ba842e022ba380"
+    },
+    {
+      "task": "dbt-fix-customer-ltv",
+      "category": "dimensional_modeling_and_snapshots",
+      "reward": 1.0,
+      "result_id": "71fcecd6-5df8-451f-8c0d-e1e49537489c",
+      "passing_run_tokens": 145555,
+      "harness_sha256": "0824bb77211ffa384ed95daf6cb584489d97ce0287040ed176a447f287be4d79"
+    },
+    {
+      "task": "cohort-retention-matrix",
+      "category": "data_engineering",
+      "reward": 1.0,
+      "result_id": "d7d53e00-fe27-490b-a805-e04e535f0c34",
+      "passing_run_tokens": 250511,
+      "harness_sha256": "9db5119e6034bf9ef93ee62fa17ee63dc57cdf1d22746a9b127cd3b03e8ce5ed"
+    },
+    {
+      "task": "dbt-calculate-running-balance",
+      "category": "analytics",
+      "reward": 1.0,
+      "result_id": "78846433-4c0a-402a-8071-bee7e7fd7d82",
+      "passing_run_tokens": 129938,
+      "harness_sha256": "e3a5b3241573a6c5cbbb965c850d4a044697f8c7aacc670389722eb80eb3ab2f"
+    },
+    {
+      "task": "dbt-customer-lifecycle-journey",
+      "category": "development_and_bug_fixes",
+      "reward": 1.0,
+      "result_id": "36eaad47-39fa-46bf-9af3-594474352bd9",
+      "passing_run_tokens": 205858,
+      "harness_sha256": "45cbb034d7822492a07082bee267368659fc23dce1e87c280c6ed712af3907e0"
+    },
+    {
+      "task": "deferred-revenue-recognition",
+      "category": "data_engineering",
+      "reward": 1.0,
+      "result_id": "4ee7f58e-d845-4b2f-9477-c9536b84dac6",
+      "passing_run_tokens": 98980,
+      "harness_sha256": "066e1ac654394703cd34355a943996d8e70076e3caf45a5d4c98681c0c8a66e3"
+    },
+    {
+      "task": "dbt-inventory-analysis",
+      "category": "analytics",
+      "reward": 1.0,
+      "result_id": "cae838e1-f177-4d4e-ab67-377170845092",
+      "passing_run_tokens": 128152,
+      "harness_sha256": "9b4fd8bc6249c02c2f9d800bad8467979b1153600102af42e63e3859b3eaba08"
+    },
+    {
+      "task": "dbt-payment-analytics",
+      "category": "development_and_bug_fixes",
+      "reward": 1.0,
+      "result_id": "9c0fe20d-6f65-4a54-9fd0-a7dde09478ad",
+      "passing_run_tokens": 48151,
+      "harness_sha256": "2ee87987988ec5bf8cf62426e6b8154afa92705b58107879c3d97bf48dc2169d"
+    },
+    {
+      "task": "workforce-analytics",
+      "category": "data_engineering",
+      "reward": 1.0,
+      "result_id": "c3f3dae1-d65a-478c-863b-c59e742a1d4d",
+      "passing_run_tokens": 242914,
+      "harness_sha256": "db41f8bc0accf9cc72bcdc2cf498573235a9762df708af84d275e42c1195f276"
+    },
+    {
+      "task": "dbt-supplier-scorecard",
+      "category": "analytics",
+      "reward": 1.0,
+      "result_id": "7a1d5e4f-0019-43b2-be43-b2fa6ed77864",
+      "passing_run_tokens": 165305,
+      "harness_sha256": "69dcb7c78bbafd32704aa511dc8055b910d68c83b568d1ecbeb55bf6ecf83ea2"
+    },
+    {
+      "task": "promotional-lift-analysis",
+      "category": "development_and_bug_fixes",
+      "reward": 1.0,
+      "result_id": "0343b3c0-8696-4ed3-be42-9b6809869743",
+      "passing_run_tokens": 120827,
+      "harness_sha256": "a559d0a699b41dbb042ee9d72af868f34d8d419f0774a5bf5cc7774acb86cce4"
+    },
+    {
+      "task": "dbt-receivables-aging-buckets",
+      "category": "analytics",
+      "reward": 1.0,
+      "result_id": "e58d3b78-6069-41c3-9af9-210099cf9a37",
+      "passing_run_tokens": 26252,
+      "harness_sha256": "3f6d1c3f6fffbaa935a264c7ebcb7afe6fc8293173dfdea9641770b7ce32dfd3"
+    },
+    {
+      "task": "dbt-web-session-analytics",
+      "category": "analytics",
+      "reward": 1.0,
+      "result_id": "ab70a6c5-0a18-4187-acca-446722f66cd0",
+      "passing_run_tokens": 79868,
+      "harness_sha256": "4712317c80421d2a4d9b3f63cba00d79426df7a4cd77c2e9274fc01714bf0274"
+    },
+    {
+      "task": "dbt-order-interval-metrics",
+      "category": "analytics",
+      "reward": 1.0,
+      "result_id": "bd21fc04-4f6c-4dd8-b6ce-37469c928408",
+      "passing_run_tokens": 254418,
+      "harness_sha256": "bd0fd58a8498538b12ee3e2b98d4a769bf058bddce50aa2564958788d593b6ae"
+    },
+    {
+      "task": "dbt-coupon-effectiveness",
+      "category": "analytics",
+      "reward": 1.0,
+      "result_id": "c07ebeeb-c2a0-4723-8511-1d3e15d85fd9",
+      "passing_run_tokens": 28603,
+      "harness_sha256": "d0641da3dc16a4b11bb8faf900399b8c376405ffc457badb7ce0a592bf82b31a"
+    },
+    {
+      "task": "dbt-customer-cohort-retention",
+      "category": "analytics",
+      "reward": 1.0,
+      "result_id": "1053d52c-cf14-483d-8111-5455999b70f4",
+      "passing_run_tokens": 261543,
+      "harness_sha256": "17d1fba67b2183c3980d28f8f1dc61363b3ed636d78fb4b7f39d52a19e72d533"
+    },
+    {
+      "task": "dbt-fix-email-attribution",
+      "category": "analytics",
+      "reward": 1.0,
+      "result_id": "8e6bceaf-13bc-4677-8f41-6cdd75bf4d61",
+      "passing_run_tokens": 155919,
+      "harness_sha256": "6c98f0aeffd58803e40db0271d3f6700133925124fad303924b68cc4b9a9b77a"
+    },
+    {
+      "task": "dbt-customer-churn-early-warning",
+      "category": "analytics",
+      "reward": 1.0,
+      "result_id": "4051f458-a7ed-402c-a64a-174da810de06",
+      "passing_run_tokens": 34615,
+      "harness_sha256": "90ac0bea618298ba77c0e6e45ed19f61981b0d2ebb8e37509a7ee816d43e487b"
+    },
+    {
+      "task": "dbt-customer-order-analytics",
+      "category": "analytics",
+      "reward": 1.0,
+      "result_id": "26d51404-46c0-45a5-a433-fac605a5c4c9",
+      "passing_run_tokens": 102104,
+      "harness_sha256": "e7dd1ae74bba27cb67126057088e831113d674aacf2c6a0f310a9a357a100b01"
+    },
+    {
+      "task": "dbt-rfm-customer-segmentation-2",
+      "category": "analytics",
+      "reward": 1.0,
+      "result_id": "b1abfe2d-2649-4965-b817-59e1c010450a",
+      "passing_run_tokens": 31369,
+      "harness_sha256": "2aa6d5757b3ce123a51739215adc13efc734a35fc55e522b17ecaaad6e84b54b"
+    },
+    {
+      "task": "dbt-customer-risk-scoring",
+      "category": "analytics",
+      "reward": 1.0,
+      "result_id": "8cf4e22a-2812-4767-91cc-a3f521af10f1",
+      "passing_run_tokens": 59661,
+      "harness_sha256": "ae92cd3a1a714175f5284e85827cf505877f5be5d55e70b38b242622e71dbca9"
+    },
+    {
+      "task": "dbt-loyalty-points-analysis",
+      "category": "analytics",
+      "reward": 1.0,
+      "result_id": "29df8e80-3a24-4312-bb73-f03344df1c7b",
+      "passing_run_tokens": 127958,
+      "harness_sha256": "f1194fc90dc68b5f63054caf153c764332c187897c36a18c323cd8c2ce22c538"
+    },
+    {
+      "task": "dbt-three-way-matching",
+      "category": "analytics",
+      "reward": 1.0,
+      "result_id": "43f53455-4ec5-4969-81d4-766ed4cef610",
+      "passing_run_tokens": 213527,
+      "harness_sha256": "dad956a7be2d3ab13660241c10d5cf7ee3f655f935dc9ec0404d77af14ff16d9"
+    },
+    {
+      "task": "dbt-customer-churn-cohorts",
+      "category": "analytics",
+      "reward": 1.0,
+      "result_id": "131d291e-adfc-49cd-a90c-9bdf5c97bdf2",
+      "passing_run_tokens": 34015,
+      "harness_sha256": "eefeea8824198aa2750745071804ba940a210aa9ccfdeb44a21a93fc39000602"
+    },
+    {
+      "task": "dbt-fix-cac-payback-waterfall",
+      "category": "analytics",
+      "reward": 1.0,
+      "result_id": "af2db116-6d4d-4e06-a392-0745feb1f15b",
+      "passing_run_tokens": 70572,
+      "harness_sha256": "bd99e7fbc84d27881d9bfbfbfdf658ab7a067bef0801875219bc5cfa77ce9431"
+    }
+  ]
+}

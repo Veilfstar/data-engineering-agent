@@ -1,0 +1,12 @@
+{
+  "repository": "qdrant/all-MiniLM-L6-v2-onnx",
+  "revision": "d13954661f83248295ba75c1ed411eef3b7b936e",
+  "files": {
+    "config.json": [650, "56c8c186de9040d4fea8daac2ca110f9d412bf04"],
+    "model.onnx": [90387630, "bbd7b466f6d58e646fdc2bd5fd67b2f5e93c0b687011bd4548c420f7bd46f0c5"],
+    "special_tokens_map.json": [695, "9bbecc17cabbcbd3112c14d6982b51403b264bfa"],
+    "tokenizer.json": [711649, "4eade387f6f3ade6a663a25642ed27843081a772"],
+    "tokenizer_config.json": [1412, "954add25cc0792a2226b11d8ed5c9c39578084f0"],
+    "vocab.txt": [231508, "fb140275c155a9c7c5a3b3e0e77a9e839594a938"]
+  }
+}

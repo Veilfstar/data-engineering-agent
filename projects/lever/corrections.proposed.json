@@ -1,0 +1,8 @@
+{
+  "status": "PROPOSED",
+  "source_sha256": "093291d6fd53544b2f82ed2d4d2625a3442435df7e604579be365c22b495980c",
+  "changes": [
+    {"id": "REQ28958817952", "old_code": "REQ-1108", "new_code": "REQ-1108-R1"},
+    {"id": "REQ64415784157", "old_code": "REQ-4187", "new_code": "REQ-4187-R1"}
+  ]
+}
