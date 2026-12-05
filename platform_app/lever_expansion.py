@@ -138,7 +138,7 @@ def compile_pipeline(destination: Path, *, review_opportunity_grain=False):
         for model in contract["staging_contract"]["tables"]
         if model["source_table"].split(".")[1] not in BASE_STAGING
     ]
-    models = (ROOT / "projects/lever/jobs/expanded_models.sql").read_text(encoding="utf-8")
+    models = (ROOT / "projects/recruitment/jobs/expanded_models.sql").read_text(encoding="utf-8")
     if review_opportunity_grain:
         models = opportunity_grain_candidate(models)
     destination.write_text("\n".join([SQL.read_text(encoding="utf-8"), *generated, models]), encoding="utf-8")

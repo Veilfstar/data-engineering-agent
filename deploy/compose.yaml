@@ -19,8 +19,8 @@ services:
       - ./agent_web.py:/config/agent_web.py:ro
       - ../platform_app/free_models.py:/config/free_models.py:ro
       - ../workspaces/datus-web/dist:/chatbot-dist:ro
-      - ../projects/lever:/project:ro
-      - ../projects/lever/agent-config:/project/.datus:ro
+      - ../projects/recruitment:/project:ro
+      - ../projects/recruitment/agent-config:/project/.datus:ro
       - ../workspaces/lever/agent:/warehouse:ro
       - ../workspaces/fastembed:/fastembed:ro
       - datus-home:/root/.datus
@@ -92,7 +92,7 @@ services:
       DBT_PACKAGES_FROM: /platform/retail-dbt-dependencies
     volumes:
       - ../platform_app:/platform/platform_app:ro
-      - ../projects/lever:/platform/projects/lever:ro
+      - ../projects/recruitment:/platform/projects/recruitment:ro
       - ../projects/retail:/platform/projects/retail:ro
       - ../data/datus-de-lever-quickstart:/platform/data/datus-de-lever-quickstart:ro
       - ../vendor/data-eng-bench/base-image:/platform/vendor/data-eng-bench/base-image:ro

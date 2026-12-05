@@ -23,7 +23,7 @@ def lever_candidate_validation():
         report = build_warehouse(
             workspace / "lever.duckdb",
             workspace / "requisition_report.json",
-            proposal=ROOT / "projects/lever/corrections.proposed.json",
+            proposal=ROOT / "projects/recruitment/corrections.proposed.json",
         )
         if report["status"] != "PASSED" or report["release_eligible"]:
             raise RuntimeError("Candidate warehouse failed validation or is incorrectly marked publishable")

@@ -20,10 +20,15 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data/datus-de-lever-quickstart"
 SOURCE = DATA / "lever_start.duckdb"
 SOURCE_HASH = "093291d6fd53544b2f82ed2d4d2625a3442435df7e604579be365c22b495980c"
-SQL = ROOT / "projects/lever/jobs/daily_lever_requisition_enhanced.sql"
+def project_directory(project, *, root=ROOT):
+    """Resolve persisted workspace IDs to repository directories."""
+    return root / "projects" / ("recruitment" if project == "lever" else project)
+
+
+SQL = ROOT / "projects/recruitment/jobs/daily_lever_requisition_enhanced.sql"
 WORKSPACE = ROOT / "workspaces/lever"
 MART = "marts.lever__requisition_enhanced"
-CORRECTIONS = ROOT / "projects/lever/corrections.proposed.json"
+CORRECTIONS = ROOT / "projects/recruitment/corrections.proposed.json"
 DATA_CONTRACT = DATA / "docs/data_contract.yaml"
 
 

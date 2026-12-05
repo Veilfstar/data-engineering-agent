@@ -4,7 +4,7 @@ import yaml
 from sqlglot import exp, parse_one
 from sqlglot.errors import SqlglotError
 
-from platform_app.lever import MART, ROOT
+from platform_app.lever import MART, ROOT, project_directory
 from platform_app.lever_release import DAILY_DAG_ID
 
 
@@ -43,7 +43,7 @@ def related(project, asset, column, downstream, *, relations=None):
         relation = relations.get(name) if relations is not None else name
         if relation:
             impacted.add((relation.casefold(), field.casefold() if field else None))
-    subject = ROOT / "projects" / project
+    subject = project_directory(project, root=ROOT)
     files = sorted((subject / "subject/semantic_models" / project).glob("*.yaml"))
     if project == "lever":
         files.extend(sorted((subject / "candidate_semantics").glob("*.yaml")))

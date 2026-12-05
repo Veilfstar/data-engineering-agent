@@ -13,7 +13,7 @@ from platform_app.lever import ROOT, SOURCE, SOURCE_HASH, WORKSPACE, sha256
 
 
 def compare(*, candidate=False, case=None):
-    project = ROOT / "projects/lever"
+    project = ROOT / "projects/recruitment"
     path = project / "subject/semantic_models/lever/requisition.yaml"
     database = SOURCE
     result_path = WORKSPACE / "dosi_source_verification.json"

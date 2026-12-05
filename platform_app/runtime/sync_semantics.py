@@ -10,7 +10,7 @@ from uuid import uuid4
 
 import httpx
 
-from platform_app.lever import ROOT, SOURCE_HASH, sha256
+from platform_app.lever import ROOT, SOURCE_HASH, sha256, project_directory
 from platform_app.retail import RETAIL_SOURCE_SHA
 from platform_app.runtime.agent_client import events
 
@@ -20,7 +20,7 @@ def verified_model(project, evidence, approved_sha256):
     if digest(approved_bytes).hexdigest() != approved_sha256.lower():
         raise ValueError("Semantic verification evidence does not match the approved hash")
     report = json.loads(approved_bytes.decode("utf-8-sig"))
-    subject = ROOT / "projects" / project / "subject"
+    subject = project_directory(project, root=ROOT) / "subject"
     files = {path.relative_to(subject).as_posix(): sha256(path) for path in subject.rglob("*.yaml")}
     models = [name for name in files if name.startswith(f"semantic_models/{project}/")]
     source_hash = SOURCE_HASH if project == "lever" else RETAIL_SOURCE_SHA
