@@ -55,6 +55,7 @@
     "sessionCount": "{{count}} sessions",
     "workspaceResources": "Workspace Resources",
     "newTask": "New data task",
+    "dataOperations": "Model and reconcile data",
     "searchConversations": "Search conversations",
     "sessions": "Sessions",
     "history": "History",

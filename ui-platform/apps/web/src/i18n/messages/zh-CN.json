@@ -55,6 +55,7 @@
     "sessionCount": "{{count}} 个会话",
     "workspaceResources": "工作区资源",
     "newTask": "新建数据任务",
+    "dataOperations": "数据建模与对账",
     "searchConversations": "搜索会话",
     "sessions": "会话",
     "history": "历史",

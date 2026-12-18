@@ -5104,7 +5104,7 @@ function SessionPaneContent({
 
       <div className="border-b border-border px-2.5 py-2">
         <a href="/data-operations" className="mb-2 block rounded-lg border border-border px-3 py-2 text-sm font-semibold hover:bg-surface-subtle">
-          数据建模与对账
+          {t("sidebar.dataOperations")}
         </a>
         <button
           type="button"
