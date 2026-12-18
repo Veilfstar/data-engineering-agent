@@ -85,4 +85,10 @@ describe("table-rows", () => {
       'name,note\nAlice,"a,b"\nBob,"line\nbreak"',
     );
   });
+
+  it("keeps adjacent 64-bit integers distinct when sorting preview strings", () => {
+    expect(sortTableRows([["9007199254740993"], ["9007199254740992"]], {
+      columnIndex: 0, direction: "asc",
+    })).toEqual([["9007199254740992"], ["9007199254740993"]]);
+  });
 });

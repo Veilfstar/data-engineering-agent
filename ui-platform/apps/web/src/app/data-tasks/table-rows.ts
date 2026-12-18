@@ -99,16 +99,23 @@ export function sortTableRows(
   return [...rows].sort((left, right) => {
     const leftValue = left[sort.columnIndex];
     const rightValue = right[sort.columnIndex];
+    const leftText = tableCellText(leftValue);
+    const rightText = tableCellText(rightValue);
+    if (/^[+-]?\d+$/u.test(leftText) && /^[+-]?\d+$/u.test(rightText)) {
+      const a = BigInt(leftText);
+      const b = BigInt(rightText);
+      return (a === b ? 0 : a < b ? -1 : 1) * direction;
+    }
     const leftNumber =
-      typeof leftValue === "number" ? leftValue : Number(tableCellText(leftValue));
+      typeof leftValue === "number" ? leftValue : Number(leftText);
     const rightNumber =
-      typeof rightValue === "number" ? rightValue : Number(tableCellText(rightValue));
+      typeof rightValue === "number" ? rightValue : Number(rightText);
 
     if (Number.isFinite(leftNumber) && Number.isFinite(rightNumber)) {
       return (leftNumber - rightNumber) * direction;
     }
 
-    return tableCellText(leftValue).localeCompare(tableCellText(rightValue), "zh-Hans", {
+    return leftText.localeCompare(rightText, "zh-Hans", {
       numeric: true,
       sensitivity: "base",
     }) * direction;

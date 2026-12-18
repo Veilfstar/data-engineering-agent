@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { dataTableClass, dataTableHeadClass, dataTableRowClass, dataTableShellClass } from "../data-tasks/ui-tokens";
+import { filterTableRows, sortTableRows, tableToCsv, type TableSortState } from "../data-tasks/table-rows";
 
 type Catalog = { schema_name: string; table: string; columns: { name: string; type: string }[] };
 type Report = { status: string; input_revision?: string; sql?: string; model_calls: number;
@@ -43,6 +44,9 @@ export default function DataOperationsPage() {
   const [revision, setRevision] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [filter, setFilter] = useState("");
+  const [sort, setSort] = useState<TableSortState | null>(null);
+  const visibleRows = sortTableRows(filterTableRows(report?.preview?.rows ?? [], filter), sort);
 
   useEffect(() => {
     api("datasets").then(data => setDatasets(data.datasets)).catch(error => setError(error.message));
@@ -69,6 +73,23 @@ export default function DataOperationsPage() {
   function resetResult() {
     setReport(null);
     setRevision(undefined);
+    setFilter("");
+    setSort(null);
+  }
+
+  function exportPreview() {
+    if (!report?.preview) return;
+    const safeCell = (value: unknown) => typeof value === "string" &&
+      (/^[\t\r\n]/u.test(value) || (/^\s*[=+@-]/u.test(value) && !/^[+-]?\d+(?:\.\d+)?$/u.test(value)))
+      ? "'" + value : value;
+    const csv = tableToCsv(report.preview.columns.map(name => String(safeCell(name))),
+      visibleRows.map(row => row.map(safeCell)));
+    const url = URL.createObjectURL(new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "data-preview.csv";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   async function perform(action: () => Promise<void>) {
@@ -100,6 +121,8 @@ export default function DataOperationsPage() {
   async function execute(action: "preflight" | "run") {
     await perform(async () => {
       setReport(null);
+      setFilter("");
+      setSort(null);
       const input = JSON.parse(contract);
       const data: Report = await api(action, {
         method: "POST", headers: { "Content-Type": "application/json" },
@@ -189,11 +212,26 @@ export default function DataOperationsPage() {
         </section>
         {report && <section role="status" className="grid gap-3 rounded-xl border border-border bg-surface p-4">
           <h2 className="font-semibold">{statuses[report.status] ?? report.status}</h2>
-          {report.preview && <div className={dataTableShellClass}><table className={dataTableClass}>
-            <thead><tr className={dataTableHeadClass}>{report.preview.columns.map(name => <th className="border-b border-border p-2" key={name}>{name}</th>)}</tr></thead>
-            <tbody>{report.preview.rows.map((row, index) => <tr className={dataTableRowClass} key={index}>{row.map((value, column) =>
-              <td className="border-b border-border p-2" key={column}>{value ?? "NULL"}</td>)}</tr>)}</tbody>
-          </table></div>}
+          {report.preview && <>
+            <div className="flex flex-wrap items-center gap-2">
+              <input aria-label="筛选预览行" placeholder="筛选预览行" className={control + " max-w-xs"}
+                value={filter} onChange={event => setFilter(event.target.value)} />
+              <button className={button} disabled={!visibleRows.length} onClick={exportPreview}>导出当前预览 CSV</button>
+              <span className="text-sm text-muted">{visibleRows.length} / {report.preview.rows.length} 行
+                {report.preview.limited ? " · 原结果还有更多行" : ""}</span>
+            </div>
+            <div className={dataTableShellClass}><table className={dataTableClass}>
+              <thead><tr className={dataTableHeadClass}>{report.preview.columns.map((name, index) =>
+                <th className="border-b border-border p-2" key={name}
+                  aria-sort={sort?.columnIndex === index ? (sort.direction === "asc" ? "ascending" : "descending") : "none"}>
+                  <button type="button" onClick={() => setSort(old => ({
+                    columnIndex: index, direction: old?.columnIndex === index && old.direction === "asc" ? "desc" : "asc",
+                  }))}>{name}{sort?.columnIndex === index ? (sort.direction === "asc" ? " ↑" : " ↓") : ""}</button>
+                </th>)}</tr></thead>
+              <tbody>{visibleRows.map((row, index) => <tr className={dataTableRowClass} key={index}>{row.map((value, column) =>
+                <td className="border-b border-border p-2" key={column}>{value == null ? "NULL" : String(value)}</td>)}</tr>)}</tbody>
+            </table></div>
+          </>}
           {report.sql && <details><summary className="cursor-pointer text-sm">生成的 SQL</summary>
             <pre className="overflow-auto rounded-lg bg-surface-subtle p-3 text-xs">{report.sql}</pre>
           </details>}
