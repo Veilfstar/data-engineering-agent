@@ -10,6 +10,7 @@ from psycopg.types.json import Jsonb
 
 from platform_app import store
 from platform_app.experiments import HARBOR_CONTINUATION_EVENT
+from platform_app.harbor_contract import harbor_attribution
 from platform_app.lever import ROOT, sha256
 
 
@@ -191,8 +192,10 @@ def harbor_cases(output, task, rounds, expected_group=None):
             end = datetime.fromisoformat(result["finished_at"])
             elapsed_ms = int((end - start).total_seconds() * 1000)
         agent = result.get("agent_result") or {}
+        agent_metadata = agent.get("metadata") or {}
+        error = agent_metadata.get("dbt_infrastructure_issue") or error
         if (expected_group is not None and (agent or valid_reward)
-                and (agent.get("metadata") or {}).get("experiment_group") != expected_group):
+                and agent_metadata.get("experiment_group") != expected_group):
             error = error or "HARNESS_GROUP_MISMATCH"
         input_tokens, output_tokens = agent.get("n_input_tokens"), agent.get("n_output_tokens")
         trace = native.parent / "agent/datus-trace.jsonl" if native else None
@@ -233,12 +236,21 @@ def harbor_cases(output, task, rounds, expected_group=None):
                 observed_totals = [total for total in totals if total is not None]
                 tokens = sum(observed_totals) if observed_totals else None
         observed = valid_reward and error is None
+        passed = reward == 1 if observed else None
         cases.append({
             "task_id": task, "round": index + 1,
             "status": "COMPLETED" if observed else "TIMEOUT" if error and "Timeout" in error else "FAILED",
-            "native_score": rewards if observed else None, "passed": reward == 1 if observed else None,
+            "native_score": rewards if observed else None, "passed": passed,
             "elapsed_ms": elapsed_ms,
             "tokens": tokens,
+            "validation_recorded": "dbt_parse_exit_code" in agent_metadata,
+            "validation_repair_attempted": "dbt_build_continuation" in agent_metadata,
+            "validation_repair_outcome": (agent_metadata.get("dbt_build_continuation") or {}).get("outcome"),
+            "local_sql_repair_rounds": len(agent_metadata.get("local_binding_repairs") or []),
+            "local_output_contract_repaired": bool(agent_metadata.get("local_contract_repairs")
+                                                   or agent_metadata.get("local_receivables_count_repair")),
+            "attribution": harbor_attribution(agent_metadata, passed),
+            "truncated_output_validated_first": "truncated_output_validate_first" in agent_metadata,
             "error_category": error or (
                 "AGENT_OUTPUT_TOKEN_LIMIT" if output_truncated and (not observed or reward < 1)
                 else None if observed else "NATIVE_RESULT_MISSING"

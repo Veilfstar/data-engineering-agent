@@ -45,6 +45,8 @@ def collect(output, capability, owner):
         config = node.get("config", {})
         meta = config.get("meta") or {}
         model_dependencies = [name for name in node.get("depends_on", {}).get("nodes", []) if name.startswith("model.")]
+        source_dependencies = [name for name in node.get("depends_on", {}).get("nodes", [])
+                               if name.startswith("source.")]
         # Use the authored definition for versioning. Compiled SQL may contain this run's workspace.
         rule = {
             "asset_id": node.get("attached_node") or (model_dependencies[0] if len(model_dependencies) == 1 else None),
@@ -58,6 +60,8 @@ def collect(output, capability, owner):
         }
         if config.get("where"):
             rule["where"] = config["where"]
+        if source_dependencies:
+            rule["source_dependencies"] = sorted(source_dependencies)
         records.append((key, rule, item["status"], item.get("failures"), item.get("execution_time")))
     return "dbt_quality.json", records
 

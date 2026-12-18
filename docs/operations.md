@@ -33,7 +33,223 @@ docker compose --env-file .env -f deploy/compose.yaml --profile retail up -d --n
 
 ## 工作台和 Worker
 
-浏览器通过 [本机动态工作台](http://127.0.0.1:8010/) 访问。该地址由 FastAPI 同时提供页面、API 和工作流事件流。
+### 业务归因分析
+
+在工作台选择「业务归因」，选定指标、基期和对比期，先查看指标变化，再展开分组贡献。招聘支持需求记录数，零售支持订单数和美元订单总额。月份以数据源中的创建日期或下单日期为准。
+
+每组贡献等于对比期指标减去基期指标。各组贡献相加等于总变化。没有基期数值时不计算变化率，总变化为零时不计算净变化占比。分组贡献用于描述变化构成，无法单独证明因果关系。
+
+### 通用建模与修复经验
+
+将本地 DuckDB 文件放在 `workspaces/contract-datasets/` 后，登录工作台并打开「通用建模」。从列表选择数据集，展开「查看源表和字段」，填写任务契约，按需提供候选 SQL。命令行可直接指定其他目录的数据库。以下示例定义车队检查记录的输出粒度。
+
+```json
+{
+  "schema_name": "fleet",
+  "table": "inspection",
+  "fields": {
+    "asset": {"source": "asset_id"},
+    "result": {"source": "result", "trim": true}
+  },
+  "grain": ["asset"],
+  "not_null": ["result"]
+}
+```
+
+```powershell
+.venv/Scripts/python.exe -m platform_app.contract_runner run --database local.duckdb --contract contract.json --candidate draft.sql
+```
+
+多表任务通过 `joins` 声明右表、别名、关联类型和键。以下示例以机构和线路组成复合关联键，汇总每条线路的票数和票款。
+
+```json
+{
+  "schema_name": "transit",
+  "table": "tickets",
+  "joins": [{
+    "schema_name": "transit",
+    "table": "routes",
+    "alias": "route",
+    "kind": "left",
+    "keys": [{"left": "operator_id", "right": "operator_id"}, {"left": "route_id", "right": "id"}],
+    "require_match": true
+  }],
+  "filters": [{"column": "fare", "op": "gte", "values": [5]}],
+  "min_input_rows": 1,
+  "min_rows": 1,
+  "fields": {
+    "route_name": {"source": "label", "relation": "route"},
+    "tickets": {"aggregate": "count_rows"},
+    "revenue": {"source": "fare", "aggregate": "sum"}
+  },
+  "group_by": ["route_name"],
+  "grain": ["route_name"]
+}
+```
+
+示例先选出金额不低于 5 的票据。筛选应用于主表，多项条件同时生效，匹配检查和聚合使用同一批主表记录。支持 `eq`、`ne`、`gt`、`gte`、`lt`、`lte`、`in`、`not_in`、`is_null`、`not_null`。字段类型由源表元数据核对。日期条件用 `YYYY-MM-DD`，布尔值用 JSON 的 true 或 false，空值条件省略 `values`。`min_input_rows` 校验主表筛选后的行数，`min_rows` 校验最终输出行数。
+
+系统校验右表键唯一性，`require_match` 为 true 时，参与关联的左表记录必须匹配。关联支持左连接和内连接，输出校验覆盖行数、非空和粒度。统计支持行数、非空计数、去重计数、求和、均值、最小值和最大值。求和默认保持 SQL 的空值语义，需要将空结果或全部缺值的求和输出显示为零时，在该输出上显式设置 `zero_if_empty: true`。
+
+省略候选 SQL 时直接从契约生成 SQL。提供候选 SQL 时，系统对照声明的映射、关联、筛选和聚合，重新生成并在只读源库中复验。复验通过后，各类偏差在同一事务内登记到修复经验库。工作台「修复经验」支持批准和拒绝，批准后的直接投影经验可进入现有建模 Worker 的提示，关系型经验记录已批准规则在新任务中的匹配次数。经验库存储规则和证据摘要。
+
+校验通过后可在页面查看最多 20 行预览，命令行可加 `--preview 20`。有输出粒度或分组时按这些字段排序。预览最多显示每个单元格的前 256 个字符，数值以文本呈现以保留精度。预览结果不计入知识库证据。
+
+#### 条件聚合与指标校验
+
+主表 `filters` 决定所有指标共享的输入。单个聚合字段的 `conditions` 只限制该指标的统计范围，可用 `relation` 引用已经声明的关联表。每组中的总量、子集数和其他指标可以一次生成。
+
+```json
+{
+  "schema_name": "main",
+  "table": "parcels",
+  "group_by": ["hub"],
+  "fields": {
+    "hub": {"source": "hub"},
+    "total": {"aggregate": "count_rows"},
+    "completed": {
+      "aggregate": "count_rows",
+      "conditions": [{"column": "state", "op": "eq", "values": ["delivered"]}]
+    }
+  },
+  "metric_checks": {
+    "subset_of_all": {"left": "completed", "op": "lte", "right": "total"}
+  }
+}
+```
+
+`metric_checks` 对每个输出行比较两个数值聚合输出，并返回每条规则的违规行数。任一侧为空默认视为违规，显式设置 `allow_null: true` 可跳过该行的比较。复验失败会阻断预览和经验登记。候选 SQL 的条件聚合偏差会标出受影响的指标，同一组 AND 条件换序不会被当作修复。
+
+#### 比率指标
+
+在 `ratios` 中引用同一个输出分组的两个数值聚合字段。系统先完成分组聚合，再计算比率。下面的配置以剧场分组的总售票数除以总座位数。
+
+```json
+{
+  "ratios": {
+    "occupancy": {
+      "numerator": "sold",
+      "denominator": "capacity",
+      "unit": "percent",
+      "zero_denominator": "fail"
+    }
+  }
+}
+```
+
+`unit` 支持 `fraction` 和 `percent`。必须明确指定 `zero_denominator`。选择 `null` 时零分母返回空值，选择 `zero` 且分子有值时返回零，选择 `fail` 时阻断验证。分子或分母缺失会计入报告并保留空值，非有限输入或结果会阻断验证。比率可加入 `metric_checks` 和 `not_null`。候选 SQL 的比率公式和基础聚合分别诊断，复验报告列出受影响的比率指标。
+
+#### 跨期比较
+
+在 `periods` 中指定主表的日期列、基期、对比期和要比较的基础聚合指标。日期按半开区间处理，开始日包含，截止日从午夜起排除。两个窗口可以相邻或留有间隔，基期必须先于对比期。支持 `DATE` 和无时区时间戳。
+
+```json
+{
+  "periods": {
+    "column": "taken_at",
+    "baseline": {"start": "2024-02-01", "end": "2024-03-01"},
+    "comparison": {"start": "2024-03-01", "end": "2024-04-01"},
+    "metrics": ["reading_sum"],
+    "require_both": true
+  }
+}
+```
+
+共同筛选、关联检查和普通聚合都使用两个窗口的记录。每个比较指标沿用自己的统计条件，输出 `_baseline`、`_comparison` 和 `_delta`，差值为对比期减基期。结果还列出各期的关联后行数。默认要求每个输出分组两期都有数据。允许缺期时，对应的期间指标和差值为空，即使该指标设置了空和转零。工作台同时显示关联前各期记录数和关联后缺期的分组数。
+
+#### 时态关联
+
+需要把事件绑定到当时生效的历史版本时，在关联项上增加 `validity`。事件时间来自该项的 `left_alias`（默认是 `base`），起止时间来自右表。在同一个业务键内，事件时间从有效期起点开始匹配，到终点前结束。右表终点为空表示尚未结束。
+
+```json
+{
+  "schema_name": "main",
+  "table": "rules",
+  "alias": "rule",
+  "kind": "left",
+  "keys": [{"left": "district", "right": "district"}, {"left": "meter", "right": "meter"}],
+  "validity": {"event_time": "sampled", "valid_from": "starts", "valid_to": "ends"},
+  "require_match": true
+}
+```
+
+三个时间字段必须是相同的日期或时间戳类型，可全部使用带时区时间戳。系统先校验整张右表，拒绝空业务键、无效边界或同键区间重叠。首尾相接的版本允许存在，事件恰好落在边界时使用新版本。查询再区分缺失或非有限的事件时间与没有有效历史版本的事件。两者均计入未匹配，是否阻断按 `require_match` 执行。工作台显示关联名称和各类失败计数。
+
+候选 SQL 缺少历史有效期条件、写错区间边界或改变时态关联的位置时，系统会指明受影响的关联，并按契约重建和复验。时态关联任务在知识库中有独立的审核场景。
+
+#### 执行前预检
+
+通用建模页的「预检输入与候选 SQL」先核对源表、字段类型、输入行数及关联或对账键约束。若提供候选 SQL，预检会列出结构偏差、影响范围和对应的已审核经验。预检读取源数据以检查输入，但不执行候选 SQL 或最终输出查询，也不登记学习证据。输入通过表示可以进入下一步，最终结果仍需要执行并验证。
+
+预检通过会返回 `input_revision`，工作台会在随后的执行中携带它。复用预检时，平台检查契约、候选 SQL、左右数据库文件及其 WAL 的文件元数据。发现变化时提示重新预检，并阻止过期结果写入知识库。命令行可通过 `--input-revision` 携带该值。检查使用文件元数据，无需对数据库做全量内容哈希。直接执行仍然可用。
+
+```powershell
+.venv/Scripts/python.exe -m platform_app.contract_runner run --database left.duckdb --contract contract.json --candidate draft.sql --preflight
+```
+
+#### 双边明细对账
+
+在「通用建模」选择包含待核对表的 DuckDB 文件。跨文件对账时，再选择已登记的右侧文件。两个文件均以只读方式打开。在契约中声明双方来源、业务键和比较字段。左侧和右侧都可以设置自己的 `filters` 和 `min_rows`，筛选之后才进行键校验。
+
+```json
+{
+  "task": "reconciliation",
+  "left": {"schema_name": "main", "table": "ground_packets"},
+  "right": {"schema_name": "main", "table": "archive_packets"},
+  "keys": [{"left": "craft", "right": "vehicle"}, {"left": "packet", "right": "packet"}],
+  "comparisons": {
+    "bytes": {"left": "bytes", "right": "bytes"},
+    "reading": {"left": "transmitted", "right": "stored", "tolerance": "0.01"},
+    "state": {"left": "state", "right": "state", "require_values": true}
+  },
+  "max_left_only": 0,
+  "max_right_only": 0,
+  "max_mismatched": 0,
+  "group_gate": {"key_positions": [1], "max_mismatched": 0}
+}
+```
+
+任一侧出现空键、重复键或行数低于要求时会停止对账。双边匹配保留仅左侧、仅右侧、字段不同和字段一致的记录。精确模式要求字段类型相同，默认视两个空值为相等，有 `require_values` 时缺值即为差异。数值容差是包含边界的绝对差。整数与定点小数使用最多 37 位的公共定点类型，并保留字段的小数位。浮点比较要求两侧字段均为浮点类型。容差检查中非有限或无法用公共类型表示的数值单列为无效值，始终阻断通过。
+
+可选的 `group_gate` 用从 1 开始的键位置指定分组。每个分组分别检查 `max_left_only`、`max_right_only` 和 `max_mismatched`，未填写的阈值默认为零。全局和分组阈值都必须通过。报告给出超限分组总数和最多 20 个示例。
+
+跨文件 SQL 使用只读目录别名 `source_left` 和 `source_right`。从工作台执行时由平台建立这两个别名。命令行运行可添加 `--right-database right.duckdb`，运行前的经验查询可添加 `guidance --cross-file`。跨文件经验与单文件经验独立审核，来源摘要按左右文件路径及其角色计算。
+
+各类差异默认允许零行。即使差异在配置的阈值内，汇总与预览仍展示实际分类。在超出阈值时，也可以预览差异并核查左右值。候选 SQL 的来源范围、双边匹配、字段比较和结果分类分别诊断，按契约重新生成后再验证。通过全部对账规则的修复才会写入独立的对账知识场景。字段比较的修复还要求每个受影响字段至少有一对双方都有效且非空的样本。现有 `run`、`guidance` 和 `evidence` 命令也支持此类契约。
+
+#### 按任务场景审核修复经验
+
+「修复经验」按直接投影、筛选投影、关联投影、全量聚合、分组聚合、条件聚合、比率指标、跨期比较、时态关联和双边对账统计验证与匹配。可以设置规则的默认决定，也可以对一个已有复验证据的场景单独批准、拒绝或恢复继承。场景决定优先生效，历史中显示最近的决定和时间。已有规则继续保留默认决定和计数。
+
+通用建模页的「查看适用修复经验」在执行 SQL 前按当前契约显示已有同场景复验证据、已获批准且仍符合当前功能的规则。这一步读取契约和本机知识库，无需扫描业务数据。
+
+来源覆盖按数据库文件规范路径的摘要统计，同一路径的复验可以累积新证据，但只计作一个来源。同一来源重复获得相同校验结果会标记为证据已记录。即使两个文件产生相同的校验摘要，也可以分别记录各自的验证及批准后匹配情况。来源计数从启用该记录后的复验开始统计，文件副本也会计为一个来源，因此这项计数用于衡量使用覆盖。
+
+可按规则与场景查看最近的来源摘要、证据摘要、首次复验时间和当时是否匹配已批准的规则。页面显示最近 10 条。证据明细使用摘要，数据库路径、原始 SQL 与查询结果保留在各自的运行环境中。
+
+```powershell
+.venv/Scripts/python.exe -m platform_app.contract_runner review AGGREGATION_CONTRACT approve --scope conditional_aggregate
+.venv/Scripts/python.exe -m platform_app.contract_runner guidance --contract contract.json
+.venv/Scripts/python.exe -m platform_app.contract_runner evidence TEMPORAL_JOIN_CONTRACT --scope temporal_join
+```
+
+浏览器打开 [本机数据助手](http://127.0.0.1:8010/) 进入迁移的原版 Web 界面。其组件、样式和资源位于 `ui-platform/apps/web/`，配套本地服务使用 8787。已有 Python 数据任务 API 使用 8011。
+
+登录后，在原版界面侧栏打开「数据建模与对账」。可以选择本机已登记数据集，也可以上传自己的 DuckDB 文件，单文件上限 128 MB。选择表后可填入契约模板，再按实际业务指定字段、键与比较口径。预检和执行均可直接使用，无需模型配置。上传文件保存在本机工作台的共享目录，适用于受信任用户共用的本地部署。
+
+首次安装与构建在项目根目录执行以下命令。依赖版本使用迁移目录中的原锁文件。
+
+```powershell
+Push-Location ui-platform
+npm.cmd ci --registry=https://registry.npmjs.org --ignore-scripts
+npm.cmd rebuild duckdb --registry=https://registry.npmjs.org
+npm.cmd run build
+Pop-Location
+```
+
+在两个终端分别执行 `./scripts/Start-WorkspaceUI.ps1 -Service api` 和 `./scripts/Start-WorkspaceUI.ps1 -Service web`。首次启动会生成独立的本地账号配置。原界面使用邮箱和密码登录，开发期间使用原项目的本机邮件验证方式。
+
+原界面的 MCP 配置支持调用已有数据任务。创建一个 stdio 连接，执行程序为 `node`，工作目录为本项目下的 `ui-platform`，启动参数为 `apps/api/dist/local-workbench-connector.js`。连接读取本机已有的工作台令牌，可以列数据集、预检、执行契约和读取修复经验。
 
 打开「Agent 对话」并选择 Lever 或 Retail，即可使用原生 Datus Web Chat。工作台复用上游对话界面与 API，前端依赖按 `locks/agent-web-assets.json` 下载和校验。工作流页通过事件流自动更新任务状态。
 
@@ -45,9 +261,19 @@ Retail 原生对话默认使用 8001。若该端口已被占用，请在 `.env` 
 
 API 和 Worker 启动时运行 Alembic 升级。工作流页展示质量运行及规则的观察值，业务语义页提供已审核同步的版本记录。
 
+重复建模时，Worker 会优先复用同一用户、业务域和运行模式下已经发布的知识 SQL。任务契约、源版本、语义版本和文件摘要均通过核对后，模型报告会记录原产物、审核记录以及零模型调用。工作流改版后，当前版本必须通过验证，且同一建模产物的 SQL 摘要必须与原审核一致。新 SQL 和复用的 SQL 都经过字段映射校验，后续构建和质量检查照常执行。正式测评和会话续跑沿用各自的执行流程。
+
+执行产物的清单显示登记摘要及来源。需要重新读取文件核验 SHA-256 时，点击「核验文件摘要」。文本预览、文件下载和后续任务读取产物时会校验内容。新执行的建模任务在节点上标明来源，并记录到产物清单。
+
+Harbor 的运行详情会显示归因分析，包括发现阶段、证据日志、受影响文件和处理方式。自动修复只使用公开题面、项目中的源声明、DuckDB 字段和本地构建证据。评分未通过但原因尚未查明时，界面会保留原版判定和评分证据。归因类别可能同时出现在一题中。
+
+模型续跑后会比较 dbt 项目输入摘要。没有改动时跳过重复构建。已保存改动时，即使模型进程报错，也会执行本地复验。归因记录区分复验通过、失败、覆盖不足、未执行和中断。
+
+同一轮的多个检查会分别记录。能够提供证据的问题合并到一次定向续跑，初始日志单独保留供对照。探针未能取得结果时，工作台显示证据不足。复验未再观察到某项问题且整体仍有失败时，会分别展示两种结果。
+
 ```powershell
 docker compose --env-file .env -f deploy/compose.yaml --profile metadata --profile retail up -d --wait postgres datus datus-retail
-.venv/Scripts/python.exe -m uvicorn platform_app.api:app --host 127.0.0.1 --port 8010
+.venv/Scripts/python.exe -m uvicorn platform_app.api:app --host 127.0.0.1 --port 8011
 ```
 
 在另一终端启动 Worker。

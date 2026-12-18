@@ -8,7 +8,7 @@ import subprocess
 import time
 import tomllib
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import yaml
 from psycopg import OperationalError
@@ -19,7 +19,7 @@ from platform_app.experiments import (
     GROUPS, HARBOR_CONTINUATION_STEPS, HARBOR_EXECUTION_PROTOCOL, HARBOR_OUTPUT_TOKENS, MAX_STEPS,
 )
 from platform_app.free_models import BASE_URL, EXHAUSTED_SETTING, earliest_free_chat, require_free_model
-from platform_app.lever import ROOT
+from platform_app.lever import ROOT, sha256
 from platform_app.harbor_contract import harness_sha256, local_task_sha256
 from platform_app.runtime.acceptance import require_integration_acceptance
 from platform_app.store import setting
@@ -84,8 +84,13 @@ def main():
     parser.add_argument("--group", choices=GROUPS, default="native_datus")
     parser.add_argument("--data-sha256")
     parser.add_argument("--harness-sha256")
+    parser.add_argument("--acceptance-sha256")
+    parser.add_argument("--local-task-sha256")
+    parser.add_argument("--run-id", type=UUID, help="Reserved ID supplied by the evaluation runner")
     args = parser.parse_args()
     require_integration_acceptance(args.acceptance)
+    if args.acceptance_sha256 and sha256(args.acceptance) != args.acceptance_sha256:
+        parser.error("The acceptance record changed before execution")
     frozen_harness = harness_sha256(ROOT) if args.suite == "harbor" else None
     if args.harness_sha256 and args.harness_sha256 != frozen_harness:
         parser.error("The queued Harbor harness changed before execution")
@@ -102,7 +107,7 @@ def main():
         parser.error("Use bird_prediction for platform BIRD experiment groups")
     if args.suite == "harbor":
         store.migrate()
-    output = ROOT / "workspaces/evaluations" / uuid4().hex
+    output = ROOT / "workspaces/evaluations" / (args.run_id or uuid4()).hex
     output.mkdir(parents=True)
     executable = str(args.executable.resolve())
     if args.suite == "bird":
@@ -146,6 +151,8 @@ def main():
             parser.error("Supplied data hash does not match the official task digest")
         args.data_sha256 = pinned
         local_digest = local_task_sha256(task)
+        if args.local_task_sha256 and args.local_task_sha256 != local_digest:
+            parser.error("The sampled Harbor task changed before execution")
         datus_image_id = subprocess.check_output(
             ["docker", "image", "inspect", "--format", "{{.Id}}", HARBOR_DATUS_IMAGE],
             encoding="utf-8", timeout=15,
@@ -199,11 +206,32 @@ def main():
         metadata["returncode"] = metadata["returncode"] or 1
     if frozen_harness:
         metadata["evidence_sha256"] = harbor_evidence_sha256(output, cases)
-    if frozen_harness and (harness_sha256(ROOT) != frozen_harness or local_task_sha256(task) != local_digest):
+    integrity_error = None
+    try:
+        if frozen_harness and (harness_sha256(ROOT) != frozen_harness or local_task_sha256(task) != local_digest):
+            integrity_error = "HARNESS_REVISION_MISMATCH"
+        if args.acceptance_sha256 and sha256(args.acceptance) != args.acceptance_sha256:
+            integrity_error = "ACCEPTANCE_REVISION_MISMATCH"
+    except (OSError, ValueError):
+        integrity_error = "EVALUATION_INPUT_UNAVAILABLE"
+    if integrity_error:
+        metadata["integrity_error"] = integrity_error
         metadata["returncode"] = 1
         for case in cases:
-            case.update(status="FAILED", native_score=None, passed=None, error_category="HARNESS_REVISION_MISMATCH")
-    (output / "run.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
+            case.update(status="FAILED", native_score=None, passed=None, error_category=integrity_error)
+    if args.suite == "harbor":
+        metadata["attribution"] = []
+        for case in cases:
+            items = [item for item in case["attribution"]
+                     if not integrity_error or item["phase"] != "verification"]
+            if integrity_error:
+                items.append({"category": integrity_error, "phase": "integrity", "action": "observed"})
+            if items:
+                metadata["attribution"].append({"task_id": case["task_id"], "round": case["round"], "items": items})
+    receipt = output / "run.json"
+    staged_receipt = receipt.with_suffix(".tmp")
+    staged_receipt.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
+    staged_receipt.replace(receipt)
     # Keep the native evidence discoverable if PostgreSQL is down during indexing.
     print(output, flush=True)
     for attempt in range(6):

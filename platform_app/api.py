@@ -5,23 +5,27 @@ import hmac
 import json
 import logging
 import os
+import sqlite3
 import subprocess
+import re
+from datetime import date
 from contextlib import asynccontextmanager
 from hashlib import sha256 as digest
 from pathlib import Path
 from typing import Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import duckdb
 import httpx
-from fastapi import Depends, FastAPI, Header, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from psycopg import OperationalError
 
-from platform_app import bi, evaluation_queue, impact, knowledge_review, metrics, operations, releases, script_drafts, semantic_review, store
+from platform_app import bi, business_attribution, contract_runner, evaluation_queue, impact, knowledge_review, metrics, operations, releases, script_drafts, semantic_review, store
+from platform_app import reconciliation
 from platform_app.asset_profile import inspect_asset
 from platform_app.contracts import RETAIL_PREPARE_MODE, RETAIL_REPAIR_MODES, plan
 from platform_app.evaluation_records import pass_statistics
@@ -31,7 +35,7 @@ from platform_app.retail import (
     PROJECT_RELEASE_CONTRACT, RETAIL_SOURCE_SHA, pinned_source, source_catalog, validate_warehouse_projection,
 )
 from platform_app.retail_lineage import retail_field_impact
-from platform_app.runtime.acceptance import integration_acceptance_status
+from platform_app.runtime.acceptance import integration_acceptance_details
 from platform_app.runtime.agent_registry import NATIVE_AGENTS, inventory
 from platform_app.runtime.agent_client import DatusClient
 from platform_app.store import artifact_path
@@ -46,7 +50,7 @@ async def lifespan(app):
     yield
 
 
-app = FastAPI(title="Datus Data Agent", lifespan=lifespan)
+app = FastAPI(title="数据开发工作台", lifespan=lifespan)
 
 
 @app.exception_handler(OperationalError)
@@ -121,6 +125,11 @@ def health():
     return {"metadata": "ready"}
 
 
+@app.get("/workbench", include_in_schema=False)
+def workbench():
+    return FileResponse(ROOT / "web/index.html")
+
+
 @app.get("/agent/{project_id}", include_in_schema=False)
 def agent_web(project_id: Literal["lever", "retail"]):
     return RedirectResponse(metrics.endpoint(project_id).rstrip("/") + "/", status_code=307)
@@ -166,8 +175,13 @@ def graph(workflow_id: UUID, actor=Depends(owner)):
             WHERE t.workflow_id=%s AND t.revision=%s
         """, params).fetchall()
         attempts = db.execute("""
-            SELECT a.id,a.task_id,a.attempt_no,a.status,a.error_code,a.started_at,a.finished_at
-            FROM task_attempt a JOIN task t ON t.id=a.task_id WHERE t.workflow_id=%s AND t.revision=%s
+            SELECT a.id,a.task_id,a.attempt_no,a.status,a.error_code,a.started_at,a.finished_at,
+                   completion.payload->'model_execution' AS model_execution
+            FROM task_attempt a JOIN task t ON t.id=a.task_id
+            LEFT JOIN execution_event completion ON completion.workflow_id=t.workflow_id
+                AND completion.attempt_id=a.id AND completion.kind='SUCCESS'
+                AND completion.payload ? 'model_execution'
+            WHERE t.workflow_id=%s AND t.revision=%s
         """, params).fetchall()
         artifacts = db.execute("""
             SELECT f.id,f.logical_name,f.validation_status,f.size,f.sha256,t.logical_key
@@ -284,8 +298,9 @@ def answer_interaction(workflow_id: UUID, attempt_id: UUID, request: Interaction
 
 
 @app.get("/v1/artifacts/{artifact_id}")
-def artifact(artifact_id: UUID, actor=Depends(owner), metadata: bool = False):
-    file, path = owned_artifact(artifact_id, actor)
+def artifact(artifact_id: UUID, actor=Depends(owner), metadata: bool = False, verify_content: bool = True):
+    verified = not metadata or verify_content
+    file, path = owned_artifact(artifact_id, actor, verify_content=verified)
     if metadata:
         relative = file["relative_path"].split("/")
         manifest = artifact_path("/".join([*relative[:4], "manifest.json"])) if len(relative) > 5 else None
@@ -299,14 +314,17 @@ def artifact(artifact_id: UUID, actor=Depends(owner), metadata: bool = False):
                    row.get("relative_path") == file["relative_path"] and row.get("sha256") == file["sha256"]
                    for row in value.get("files", []) if isinstance(row, dict)):
                 provenance = {key: value.get(key) for key in (
-                    "producer_attempt", "input_artifact_ids", "source_schema_version", "semantic_version", "validated_at",
+                    "producer_attempt", "input_artifact_ids", "source_schema_version", "semantic_version",
+                    "validated_at", "model_execution",
                 )}
-        return {key: value for key, value in file.items() if key != "relative_path"} | {"provenance": provenance}
+        return {key: value for key, value in file.items() if key != "relative_path"} | {
+            "provenance": provenance, "content_verified": verified,
+        }
     filename = "retail.duckdb" if path.name == "retail_prepared.duckdb" else path.name
     return FileResponse(path, media_type=file["media_type"], filename=filename)
 
 
-def owned_artifact(artifact_id, actor):
+def owned_artifact(artifact_id, actor, *, verify_content=True):
     with store.connect() as db:
         file = db.execute("""
             SELECT f.*,t.revision,t.workflow_id,w.project_id FROM artifact f JOIN task_attempt a ON a.id=f.attempt_id
@@ -314,9 +332,13 @@ def owned_artifact(artifact_id, actor):
         """, (artifact_id, actor)).fetchone()
     if file is None:
         raise HTTPException(404, "产物不存在")
-    path = artifact_path(file["relative_path"])
-    if not path.is_file() or sha256(path) != file["sha256"]:
-        raise HTTPException(409, "产物完整性检查失败")
+    try:
+        path = artifact_path(file["relative_path"])
+        if (not path.is_file() or path.stat().st_size != file["size"]
+                or (verify_content and sha256(path) != file["sha256"])):
+            raise HTTPException(409, "产物完整性检查失败")
+    except (OSError, ValueError) as exc:
+        raise HTTPException(409, "产物完整性检查失败") from exc
     return file, path
 
 
@@ -904,7 +926,7 @@ async def review_semantic(project_id: Literal["lever", "retail"], request: Seman
     except (OSError, ValueError) as exc:
         raise HTTPException(409, str(exc)) from exc
     except (httpx.HTTPError, TimeoutError, RuntimeError) as exc:
-        raise HTTPException(502, "Datus 未确认本次语义发布") from exc
+        raise HTTPException(502, "数据助手未确认本次语义发布") from exc
     return {"version": request.version, "status": request.action}
 
 
@@ -963,7 +985,7 @@ async def decide_knowledge(entry_id: UUID, request: ReleaseDecision, actor=Depen
         await knowledge_review.sync_native(entry["project_id"], entry, sql)
     except (httpx.HTTPError, ValueError) as exc:
         await asyncio.to_thread(knowledge_review.transition, actor, entry_id, "FAILED", reason, ("SYNCING",))
-        raise HTTPException(502, "Datus 未确认知识写入，可重试") from exc
+        raise HTTPException(502, "数据助手未确认知识写入，可重试") from exc
     return await asyncio.to_thread(knowledge_review.transition, actor, entry_id, "PUBLISHED", reason, ("SYNCING",))
 
 
@@ -1169,7 +1191,8 @@ def publish_dashboard(approval_id: UUID, actor=Depends(owner)):
 
 @app.get("/v1/evaluations/requests")
 def evaluation_requests(actor=Depends(owner)):
-    stages = integration_acceptance_status(evaluation_queue.acceptance_path())
+    details = integration_acceptance_details(evaluation_queue.acceptance_path())
+    stages = {stage: row["status"] for stage, row in details.items()}
     enabled = all(status == "passed" for status in stages.values())
     with store.connect() as db:
         items = db.execute("""
@@ -1189,7 +1212,9 @@ def evaluation_requests(actor=Depends(owner)):
                 except ValueError:
                     continue
                 item["resume_from"] = candidate
-    return {"enabled": enabled, "stages": stages, "groups": list(evaluation_queue.GROUPS), "items": items,
+    return {"enabled": enabled, "stages": stages,
+            "gate_errors": {stage: row for stage, row in details.items() if row["status"] == "invalid"},
+            "groups": list(evaluation_queue.GROUPS), "items": items,
             "primary_suite": evaluation_queue.primary_suite()}
 
 
@@ -1251,8 +1276,9 @@ def evaluation_run(run_id: UUID, actor=Depends(owner)):
 
 
 @app.get("/v1/evaluations/{run_id}/files/{kind}")
-def evaluation_file(run_id: UUID, kind: Literal["report", "log"], actor=Depends(owner),
-                    task_id: str | None = None, round: int | None = Query(default=None, ge=1)):
+def evaluation_file(run_id: UUID, kind: Literal["report", "log", "diagnostic"], actor=Depends(owner),
+                    task_id: str | None = None, round: int | None = Query(default=None, ge=1),
+                    evidence: str | None = Query(default=None, pattern=r"^[a-z0-9_-]+\.log$", max_length=100)):
     directory = ROOT / "workspaces/evaluations" / run_id.hex
     summary = directory / "run.json"
     if not summary.is_file():
@@ -1265,13 +1291,192 @@ def evaluation_file(run_id: UUID, kind: Literal["report", "log"], actor=Depends(
                 SELECT native_report_ref,trace_ref FROM evaluation_case_result
                 WHERE run_id=%s AND task_id=%s AND round=%s
             """, (run_id, task_id, round)).fetchone()
-        name = entry["native_report_ref" if kind == "report" else "trace_ref"] if entry else None
+        if kind == "diagnostic":
+            recorded = any(
+                item.get("task_id") == task_id and item.get("round") == round
+                and any(finding.get("evidence") == evidence for finding in item.get("items", []))
+                for item in metadata.get("attribution", [])
+            )
+            if not evidence or not recorded or not entry or not entry["native_report_ref"]:
+                raise HTTPException(404, "归因证据不可用")
+            name = (Path(entry["native_report_ref"]).parent / "agent" / evidence).as_posix()
+        else:
+            name = entry["native_report_ref" if kind == "report" else "trace_ref"] if entry else None
+    elif kind == "diagnostic":
+        raise HTTPException(404, "归因证据不可用")
     if not name:
         raise HTTPException(404, "原生证据不可用")
     file = (directory / name).resolve()
     if not file.is_relative_to(directory.resolve()) or not file.is_file():
         raise HTTPException(404, "原生证据不可用")
     return FileResponse(file, media_type="text/plain", filename=file.name)
+
+
+@app.get("/v1/knowledge/repair-patterns")
+def repair_patterns(actor=Depends(owner)):
+    try:
+        return contract_runner.list_repair_patterns(contract_runner.DEFAULT_KNOWLEDGE)
+    except (OSError, sqlite3.Error) as exc:
+        raise HTTPException(503, "修复经验库暂不可用") from exc
+
+
+@app.get("/v1/knowledge/repair-patterns/{code}/evidence")
+def repair_pattern_evidence(code: str, scope: contract_runner.RepairScope,
+                            limit: int = Query(default=10, ge=1, le=50), actor=Depends(owner)):
+    try:
+        rows = contract_runner.list_repair_evidence(code, scope, contract_runner.DEFAULT_KNOWLEDGE, limit=limit)
+    except LookupError as exc:
+        raise HTTPException(404, "找不到该修复规则或场景") from exc
+    except (OSError, sqlite3.Error) as exc:
+        raise HTTPException(503, "修复经验库暂不可用") from exc
+    return {"evidence": rows}
+
+
+PortableContract = contract_runner.ProjectionContract | reconciliation.ReconciliationContract
+
+
+class PortableContractInput(BaseModel):
+    dataset: str = Field(min_length=1, max_length=180)
+    right_dataset: str | None = Field(default=None, min_length=1, max_length=180)
+    input_revision: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    contract: PortableContract
+    candidate: str | None = Field(default=None, max_length=24000)
+    preview_limit: int = Field(default=0, ge=0, le=50)
+
+
+@app.get("/v1/contract-runner/datasets")
+def portable_contract_datasets(actor=Depends(owner)):
+    return {"datasets": contract_runner.registered_datasets()}
+
+
+@app.post("/v1/contract-runner/datasets", status_code=201)
+async def register_portable_dataset(request: Request, filename: str = Query(min_length=8, max_length=120),
+                                    actor=Depends(owner)):
+    if not filename.lower().endswith(".duckdb") or any(char in filename for char in "/\\"):
+        raise HTTPException(422, "请选择 DuckDB 文件")
+    name = uuid4().hex[:12] + "-" + re.sub(r"[^\w.() -]", "_", filename[:-7]).strip(". ") + ".duckdb"
+    directory = contract_runner.DATASET_DIRECTORY
+    directory.mkdir(parents=True, exist_ok=True)
+    target = directory / name
+    pending = directory / (name + ".upload")
+    total = 0
+    try:
+        with pending.open("xb") as file:
+            async for chunk in request.stream():
+                total += len(chunk)
+                if total > 128 * 1024 * 1024:
+                    raise HTTPException(413, "单个文件上限为 128 MB")
+                file.write(chunk)
+        await asyncio.to_thread(contract_runner.describe_dataset, pending)
+        pending.replace(target)
+    except duckdb.Error as exc:
+        raise HTTPException(422, "文件无法作为 DuckDB 数据库读取") from exc
+    finally:
+        pending.unlink(missing_ok=True)
+    return {"dataset": name}
+
+
+@app.get("/v1/contract-runner/catalog")
+def portable_contract_catalog(dataset: str = Query(min_length=1, max_length=180), actor=Depends(owner)):
+    try:
+        return contract_runner.describe_dataset(contract_runner.registered_dataset(dataset))
+    except LookupError as exc:
+        raise HTTPException(404, "找不到已登记的 DuckDB 数据集") from exc
+    except (OSError, duckdb.Error) as exc:
+        raise HTTPException(422, "无法读取 DuckDB 数据集的字段目录") from exc
+
+
+@app.post("/v1/contract-runner/run")
+def portable_contract_run(payload: PortableContractInput, actor=Depends(owner)):
+    return execute_portable_contract(payload)
+
+
+@app.post("/v1/contract-runner/preflight")
+def portable_contract_preflight(payload: PortableContractInput, actor=Depends(owner)):
+    return execute_portable_contract(payload, preflight=True)
+
+
+def execute_portable_contract(payload, *, preflight=False):
+    try:
+        source = contract_runner.registered_dataset(payload.dataset)
+        execute = (reconciliation.run if isinstance(payload.contract, reconciliation.ReconciliationContract)
+                   else contract_runner.run)
+        options = {"preview_limit": payload.preview_limit, "preflight": preflight, "revision": payload.input_revision}
+        if payload.right_dataset is not None:
+            if execute is not reconciliation.run:
+                raise HTTPException(422, "仅对账任务可以选择第二个数据库")
+            options["right_database"] = contract_runner.registered_dataset(payload.right_dataset)
+        return execute(source, payload.contract, payload.candidate, contract_runner.DEFAULT_KNOWLEDGE,
+                       **options)
+    except LookupError as exc:
+        raise HTTPException(404, "找不到已登记的 DuckDB 数据集") from exc
+    except contract_runner.InputRevisionChanged as exc:
+        raise HTTPException(409, "数据文件、契约或候选 SQL 已变化，请重新预检。") from exc
+    except (OSError, ValueError, duckdb.Error, sqlite3.Error) as exc:
+        raise HTTPException(422, "无法执行契约，请核对数据源和任务定义") from exc
+
+
+@app.post("/v1/contract-runner/guidance")
+def portable_contract_guidance(contract: PortableContract, cross_file: bool = False, actor=Depends(owner)):
+    try:
+        if isinstance(contract, reconciliation.ReconciliationContract):
+            scope = reconciliation.task_scope(cross_file)
+            guidance = reconciliation.approved_guidance(contract, contract_runner.DEFAULT_KNOWLEDGE, cross_file=cross_file)
+        else:
+            if cross_file:
+                raise HTTPException(422, "仅对账任务支持跨文件")
+            scope = contract.repair_scope
+            guidance = contract_runner.approved_contract_guidance(contract, contract_runner.DEFAULT_KNOWLEDGE)
+    except (OSError, sqlite3.Error) as exc:
+        raise HTTPException(503, "修复经验库暂不可用") from exc
+    return {"scope": scope, "guidance": guidance}
+
+
+class RepairPatternDecision(BaseModel):
+    approved: bool | None
+    scope: contract_runner.RepairScope | None = None
+
+
+@app.post("/v1/knowledge/repair-patterns/{code}/decision")
+def decide_repair_pattern(code: str, decision: RepairPatternDecision, actor=Depends(owner)):
+    try:
+        status = contract_runner.review_repair_pattern(code, decision.approved, contract_runner.DEFAULT_KNOWLEDGE,
+                                                       scope=decision.scope)
+    except LookupError as exc:
+        raise HTTPException(404, "找不到已有验证证据的修复经验") from exc
+    except ValueError as exc:
+        raise HTTPException(422, "只有场景决定可以恢复为继承默认设置") from exc
+    except (OSError, sqlite3.Error) as exc:
+        raise HTTPException(503, "修复经验库暂不可用") from exc
+    return {"code": code, "status": status, "scope": decision.scope}
+
+
+class BusinessAttributionInput(BaseModel):
+    project: Literal["lever", "retail"]
+    metric: str = Field(max_length=32)
+    dimension: str = Field(max_length=32)
+    baseline: date
+    comparison: date
+
+
+@app.get("/v1/business-attribution/options")
+def business_attribution_options(project: Literal["lever", "retail"], actor=Depends(owner)):
+    try:
+        return business_attribution.project_options(project)
+    except (OSError, ValueError, duckdb.Error) as exc:
+        raise HTTPException(503, "归因分析数据源暂不可用") from exc
+
+
+@app.post("/v1/business-attribution")
+def business_attribution_run(payload: BusinessAttributionInput, actor=Depends(owner)):
+    try:
+        return business_attribution.compare(
+            payload.project, payload.metric, payload.dimension, payload.baseline, payload.comparison,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except (OSError, duckdb.Error) as exc:
+        raise HTTPException(503, "归因分析数据源暂不可用") from exc
 
 
 app.mount("/", StaticFiles(directory=ROOT / "web", html=True, check_dir=False), name="workbench")

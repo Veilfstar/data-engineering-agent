@@ -30,6 +30,7 @@ button:is(:hover,:focus-visible) { outline: 2px solid #98bc8b; outline-offset: 2
 .input-row { display: flex; gap: 6px; }
 .input-row button { flex: none; }
 .section-title { display: flex; align-items: start; justify-content: space-between; gap: 1rem; }
+.attribution-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .75rem; align-items: end; margin-block: 1rem; }
 .secondary, .run, .artifact { background: transparent; border-color: var(--line); color: var(--ink); }
 .run { display: block; width: 100%; text-align: left; margin-top: .5rem; overflow-wrap: anywhere; }
 .run[aria-current], .artifact:hover { background: #e4ecda; }

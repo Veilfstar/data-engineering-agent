@@ -7,6 +7,7 @@ import logging
 import mimetypes
 import shutil
 import socket
+import sqlite3
 from subprocess import TimeoutExpired
 from collections import Counter
 from datetime import datetime, timezone
@@ -18,18 +19,21 @@ from uuid import uuid4
 import httpx
 from psycopg import OperationalError
 
-from platform_app import evaluation_queue, knowledge_review, quality_audit, store
+from platform_app import contract_runner, evaluation_queue, knowledge_review, quality_audit, store
 from platform_app.store import ARTIFACT_ROOT, artifact_path
 from platform_app.contracts import RETAIL_PREPARE_MODE, RETAIL_REPAIR_MODES, TaskContract
 from platform_app.free_models import require_datus_free_target
-from platform_app.lever import CORRECTIONS, DATA_CONTRACT, ROOT, SOURCE_HASH, SQL, build_warehouse, sha256, project_directory
+from platform_app.lever import CORRECTIONS, DATA_CONTRACT, ROOT, SOURCE, SOURCE_HASH, SQL, build_warehouse, sha256, project_directory
 from platform_app.lever_expansion import compile_pipeline
 from platform_app.lever_release import FULL_LAYERS, RELEASE_MODES, verify_opportunity_approval
 from platform_app.model_projection import LEVER_MODEL_COLUMNS, LEVER_SOURCE, validate_projection
 from platform_app.runtime.agent_client import DatusClient, assistant_sql, observed_count
 from platform_app.runtime.agent_registry import task_agent
 from platform_app.runtime.sync_semantics import verified_model
-from platform_app.retail import RETAIL_SOURCE_SHA, WAREHOUSE_SOURCE, dbt_gate_error, run_dbt, source_catalog, validate_warehouse_projection
+from platform_app.retail import (
+    RETAIL_SOURCE_SHA, WAREHOUSE_MODEL_COLUMNS, WAREHOUSE_SOURCE, dbt_gate_error,
+    pinned_source, run_dbt, source_catalog, validate_warehouse_projection,
+)
 
 PROJECT_TABLES = {"lever": LEVER_SOURCE, "retail": WAREHOUSE_SOURCE}
 
@@ -75,14 +79,21 @@ def task_context(project, contract, refs, owner, *, use_knowledge=True):
     subject = project_directory(project, root=ROOT) / "subject"
     versions = {path.relative_to(subject).as_posix(): sha256(path) for path in sorted(subject.rglob("*.yaml"))}
     native_agent = task_agent(contract.capability, contract.access)
+    hints = []
+    if use_knowledge and native_agent == "gen_sql":
+        try:
+            hints = contract_runner.approved_projection_guidance()
+        except (OSError, sqlite3.Error):
+            logging.getLogger(__name__).warning("Portable repair knowledge is temporarily unavailable")
     return {
         "datasource": project,
         "source_schema_version": SOURCE_HASH if project == "lever" else RETAIL_SOURCE_SHA,
         "semantic_version": digest(json.dumps(versions, sort_keys=True).encode()).hexdigest() if versions else None,
         "contract": contract.model_dump(),
         "table_paths": [table] if native_agent else [],
-        "sql_paths": (knowledge_review.context_references(owner, project)
+        "sql_paths": (knowledge_review.context_references(owner, project, goal=contract.goal)
                       if use_knowledge and native_agent == "gen_sql" else []),
+        "repair_hints": hints,
         "input_artifacts": refs,
     }
 
@@ -196,6 +207,56 @@ def run_local(row, contract, output, inputs):
     return "SUCCESS", None
 
 
+def checked_model_sql(project, draft):
+    if project == "lever":
+        return validate_projection(draft, LEVER_SOURCE, LEVER_MODEL_COLUMNS)
+    return validate_warehouse_projection(draft)
+
+
+def save_model_candidate(project, output, sql, *, provenance=None, repair=None):
+    (output / "model_candidate.sql").write_text(sql, encoding="utf-8")
+    report = {
+        "source": PROJECT_TABLES[project],
+        "grain": ["requisition_id" if project == "lever" else "warehouse_id"], "status": "VALIDATED",
+        "execution": "PINNED_LEVER_SQL" if project == "lever" else "PINNED_DBT_MODEL",
+    }
+    if provenance:
+        report.update(generation="REVIEWED_SQL_REUSE", reused_from=provenance, model_calls=0)
+    if repair:
+        report.update(generation="NATIVE_AGENT_WITH_LOCAL_REPAIR", local_repair=repair, repair_model_calls=0)
+    write_json(output / "model_report.json", report)
+
+
+def repair_known_projection(project, draft):
+    if project == "lever":
+        if sha256(SOURCE) != SOURCE_HASH:
+            raise ValueError("Source snapshot changed")
+        database, mapping, grain = SOURCE, LEVER_MODEL_COLUMNS, "requisition_id"
+    else:
+        database, mapping, grain = pinned_source(), WAREHOUSE_MODEL_COLUMNS, "warehouse_id"
+    schema, table = PROJECT_TABLES[project].split(".", 1)
+    contract = contract_runner.ProjectionContract(
+        schema_name=schema, table=table, grain=[grain],
+        fields={name: {"source": source, "trim": trim} for name, (source, trim) in mapping.items()},
+    )
+    return contract_runner.run(database, contract, draft, contract_runner.DEFAULT_KNOWLEDGE)
+
+
+def approved_model_candidate(row, contract, context):
+    if (row["mode"] == "benchmark" or row.get("continuation")
+            or contract.capability not in {"lever_model", "retail_model"} or not context["semantic_version"]):
+        return None
+    project = row["project_id"]
+    for draft, provenance in knowledge_review.reusable_models(
+        row["owner"], project, row["mode"], contract, context["source_schema_version"], context["semantic_version"],
+    ):
+        try:
+            return checked_model_sql(project, draft), provenance
+        except ValueError:
+            continue
+    return None
+
+
 async def run_datus_task(row, contract, output, context, previous_trace=None):
     if not store.setting("DASHSCOPE_API_KEY"):
         return "FAILED", "DASHSCOPE_KEY_MISSING", None
@@ -233,6 +294,10 @@ async def run_datus_task(row, contract, output, context, previous_trace=None):
                 "输出三列 warehouse_id、warehouse_type、country_code，"
                 "对后两列去掉首尾空格。无需执行 SQL，按原生响应结构返回 SQL。"
             )
+        if not exploring and context.get("repair_hints"):
+            message += "\n\nReviewed guidance for direct projections:\n" + "\n".join(
+                hint["guidance"] for hint in context["repair_hints"]
+            )
         trace = output / "trace.jsonl"
         continuation = row.get("continuation")
         if continuation is not None and previous_trace is None:
@@ -263,18 +328,23 @@ async def run_datus_task(row, contract, output, context, previous_trace=None):
             if count != expected:
                 return "FAILED", "SOURCE_COUNT_UNCONFIRMED", result
         else:
+            draft = None
+            repair = None
             try:
                 draft = assistant_sql(trace)
-                sql = (validate_projection(draft, LEVER_SOURCE, LEVER_MODEL_COLUMNS)
-                       if project == "lever" else validate_warehouse_projection(draft))
+                sql = checked_model_sql(project, draft)
             except ValueError:
-                return "FAILED", f"{project.upper()}_MODEL_CONTRACT", result
-            (output / "model_candidate.sql").write_text(sql, encoding="utf-8")
-            write_json(output / "model_report.json", {
-                "source": table_name,
-                "grain": ["requisition_id" if project == "lever" else "warehouse_id"], "status": "VALIDATED",
-                "execution": "PINNED_LEVER_SQL" if project == "lever" else "PINNED_DBT_MODEL",
-            })
+                if not draft or row["mode"] == "benchmark" or continuation is not None:
+                    return "FAILED", f"{project.upper()}_MODEL_CONTRACT", result
+                try:
+                    verified = await asyncio.to_thread(repair_known_projection, project, draft)
+                except (OSError, ValueError, sqlite3.Error):
+                    return "FAILED", f"{project.upper()}_MODEL_CONTRACT", result
+                if verified["status"] != "PASSED":
+                    write_json(output / "model_repair_check.json", verified)
+                    return "FAILED", f"{project.upper()}_MODEL_CONTRACT", result
+                sql, repair = verified["sql"], {**verified["repair"], "checks": verified["checks"]}
+            save_model_candidate(project, output, sql, repair=repair)
         return "SUCCESS", None, result
 
 
@@ -299,6 +369,7 @@ async def execute(row):
     refs = []
     context = {}
     quality = None
+    model_execution = None
     started = monotonic()
 
     async def keep_lease():
@@ -326,7 +397,25 @@ async def execute(row):
         write_json(attempt_path / "context_refs.json", context)
         if task_agent(contract.capability, contract.access):
             async with asyncio.timeout(contract.timeout_seconds):
-                status, error, result = await run_datus_task(row, contract, output, context, previous_trace=previous_trace)
+                approved = await asyncio.to_thread(approved_model_candidate, row, contract, context)
+                if approved:
+                    sql, provenance = approved
+                    model_execution = {
+                        "generation": "REVIEWED_SQL_REUSE", "model_calls": 0,
+                        "source_artifact_id": provenance["artifact_id"], "knowledge_review_id": provenance["knowledge_review_id"],
+                    }
+                    save_model_candidate(row["project_id"], output, sql, provenance=provenance)
+                    (output / "trace.jsonl").write_text(json.dumps({
+                        "kind": "reviewed_sql_reuse", "payload": {"provenance": provenance, "model_calls": 0},
+                    }) + "\n", encoding="utf-8")
+                    refs.append(provenance)
+                    write_json(attempt_path / "context_refs.json", context)
+                    status, error = "SUCCESS", None
+                else:
+                    status, error, result = await run_datus_task(row, contract, output, context, previous_trace=previous_trace)
+                    if status == "SUCCESS" and contract.capability in {"lever_model", "retail_model"}:
+                        report = json.loads((output / "model_report.json").read_text(encoding="utf-8"))
+                        model_execution = {"generation": report.get("generation", "NATIVE_AGENT")}
         else:
             status, error = await asyncio.to_thread(run_local, row, contract, output, inputs)
         if status == "SUCCESS" and not all((output / name).is_file() for name in contract.outputs):
@@ -359,6 +448,7 @@ async def execute(row):
         "source_schema_version": context.get("source_schema_version"),
         "semantic_version": context.get("semantic_version"),
         "validated_at": datetime.now(timezone.utc).isoformat() if status == "SUCCESS" else None,
+        **({"model_execution": model_execution} if status == "SUCCESS" and model_execution else {}),
         "files": [
             {"logical_name": name, "relative_path": path, "sha256": checksum,
              "media_type": media, "size": size, "artifact_id": str(artifact_ids[name])}
@@ -370,6 +460,7 @@ async def execute(row):
             store.complete, row, status, files, error=error, session=result.session_id if result else None,
             cursor=result.event_cursor if result else None, retryable=result.retryable if result else False,
             artifact_ids=artifact_ids, interaction=result.interaction if result else None, quality=quality,
+            model_execution=model_execution,
         )
         if accepted:
             staged_manifest.replace(attempt_path / "manifest.json")

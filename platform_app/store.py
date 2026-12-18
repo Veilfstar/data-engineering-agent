@@ -302,7 +302,7 @@ def checkpoint_session(row, session_id):
 
 
 def complete(row, status, files, *, error=None, session=None, cursor=None, retryable=False, artifact_ids=None,
-             interaction=None, quality=None):
+             interaction=None, quality=None, model_execution=None):
     with connect() as db:
         db.execute("SELECT pg_advisory_xact_lock(%s)", (SCHEDULER_LOCK,))
         updated = db.execute("""
@@ -331,7 +331,10 @@ def complete(row, status, files, *, error=None, session=None, cursor=None, retry
         task_status = "RETRY_WAIT" if retry else status
         db.execute("UPDATE task SET status=%s, available_at=now()+make_interval(secs => %s) WHERE id=%s",
                    (task_status, 2 ** row["attempt_no"] if retry else 0, row["id"]))
-        event(db, row["workflow_id"], task_status, row["id"], row["attempt"], {"error": error})
+        payload = {"error": error}
+        if status == "SUCCESS" and model_execution is not None:
+            payload["model_execution"] = model_execution
+        event(db, row["workflow_id"], task_status, row["id"], row["attempt"], payload)
         return True
 
 

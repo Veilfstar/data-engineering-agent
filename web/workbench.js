@@ -28,7 +28,9 @@ async function request(path, options = {}) {
   });
   if (!response.ok) {
     const error = await response.json().catch(() => null);
-    throw new Error(typeof error?.detail === "string" ? error.detail : `请求失败 (${response.status})`);
+    const failure = new Error(typeof error?.detail === "string" ? error.detail : `请求失败 (${response.status})`);
+    failure.status = response.status;
+    throw failure;
   }
   return response;
 }
@@ -104,12 +106,26 @@ async function drawRun(id) {
   watchWorkflow(id, events.at(-1)?.id || 0);
   document.getElementById("run-title").textContent = `${graph.workflow.goal} · ${graph.workflow.status}`;
   const labels = Object.fromEntries(graph.nodes.map(node => [node.id, node.logical_key]));
+  const latestAttempts = new Map();
+  for (const attempt of graph.attempts) {
+    if (attempt.attempt_no > (latestAttempts.get(attempt.task_id)?.attempt_no ?? 0)) {
+      latestAttempts.set(attempt.task_id, attempt);
+    }
+  }
   const grid = element("div", undefined, "task-grid");
   for (const node of graph.nodes) {
     const item = element("div", undefined, "node");
     item.dataset.status = node.status;
     const parents = graph.edges.filter(edge => edge.target === node.id).map(edge => labels[edge.source]);
     item.append(element("strong", node.logical_key), element("span", node.status));
+    const modelExecution = latestAttempts.get(node.id)?.model_execution;
+    if (modelExecution?.generation === "REVIEWED_SQL_REUSE") {
+      item.append(element("small", "复用已审核 SQL · 0 次模型调用"));
+    } else if (modelExecution?.generation === "NATIVE_AGENT") {
+      item.append(element("small", "Agent 生成 SQL"));
+    } else if (modelExecution?.generation === "NATIVE_AGENT_WITH_LOCAL_REPAIR") {
+      item.append(element("small", "Agent 生成后完成本地修复"));
+    }
     if (parents.length) item.append(element("small", `依赖 ${parents.join("、")}`));
     grid.append(item);
   }
@@ -268,28 +284,42 @@ function drawArtifactMetadata(artifacts) {
   picker.setAttribute("aria-label", "选择产物");
   for (const artifact of artifacts) picker.add(new Option(artifact.logical_name, artifact.id));
   const button = element("button", "查看产物清单", "secondary");
+  const verify = element("button", "核验文件摘要", "secondary");
   const preview = element("button", "预览文本产物", "secondary");
   const details = element("dl");
   const byId = new Map(artifacts.map(artifact => [artifact.id, artifact]));
+  let metadataRequest = 0;
   const updatePreview = () => {
     const artifact = byId.get(picker.value);
     preview.hidden = artifact.size > 512 * 1024 || !/\.(sql|json|md|ya?ml|txt|csv)$/i.test(artifact.logical_name);
   };
-  picker.onchange = updatePreview;
+  picker.onchange = () => {
+    metadataRequest++;
+    details.replaceChildren();
+    updatePreview();
+  };
   updatePreview();
   preview.onclick = () => safe(() => previewTextArtifact(byId.get(picker.value)));
-  button.onclick = () => safe(async () => {
-    const data = await request(`/v1/artifacts/${picker.value}?metadata=true`).then(response => response.json());
+  const showMetadata = verifyContent => safe(async () => {
+    const id = picker.value;
+    const generation = ++metadataRequest;
+    const data = await request(`/v1/artifacts/${id}?metadata=true&verify_content=${verifyContent}`).then(response => response.json());
+    if (generation !== metadataRequest || picker.value !== id || !panel.isConnected) return;
     const provenance = data.provenance || {};
+    const modelExecution = provenance.model_execution || {};
     const fields = [["SHA-256", data.sha256], ["执行尝试", provenance.producer_attempt],
+      ["本次文件摘要", data.content_verified ? "已核验" : "未读取文件内容，可按需核验"],
       ["校验时间", provenance.validated_at], ["输入产物", provenance.input_artifact_ids?.join("、")],
-      ["源版本", provenance.source_schema_version], ["语义版本", provenance.semantic_version]];
+      ["源版本", provenance.source_schema_version], ["语义版本", provenance.semantic_version],
+      ["知识审核记录", modelExecution.knowledge_review_id]];
     details.replaceChildren();
     for (const [label, value] of fields) {
       if (value) details.append(element("dt", label), element("dd", value));
     }
   });
-  panel.append(picker, button, preview, details);
+  button.onclick = () => showMetadata(false);
+  verify.onclick = () => showMetadata(true);
+  panel.append(picker, button, verify, preview, details);
   document.getElementById("evidence").insertBefore(panel, document.getElementById("evidence").children[2]);
 }
 
@@ -555,10 +585,47 @@ async function drawEvaluationRun(container, runId) {
   }
   cases.tHead.rows[0].append(element("th", "证据"));
   if (result.cases.length) container.append(cases);
+  if (result.attribution?.length) {
+    const labels = {
+      EXPLICIT_NULL_RULE: "显式空值条件", DECLARED_SOURCE_BINDING: "源表声明匹配", SNAPSHOT_STRATEGY: "快照策略",
+      SOURCE_FILTER_DRIFT: "源过滤条件变化", DISTINCT_COUNT_NULL: "去重计数空值", SQL_BINDING: "SQL 绑定",
+      COLUMN_BINDING: "字段绑定", RELATION_BINDING: "关系绑定", SQL_SYNTAX: "SQL 语法",
+      MISSING_DELIVERABLE: "缺少交付", MISSING_PREREQUISITE: "缺少上游依赖",
+      DBT_PARSE_FAILURE: "dbt 解析失败", DBT_BUILD_FAILURE: "dbt 构建失败",
+      OUTPUT_CONTRACT_MISMATCH: "输出契约差异", OFFICIAL_CHECKS_NOT_PASSED: "官方检查未通过",
+      MODEL_OUTPUT_TRUNCATED: "模型输出截断", DBT_DATABASE_LOCKED: "数据库锁",
+      DBT_RUNNER_RESOURCE_LIMIT: "运行资源不足", DBT_RUNTIME_UNAVAILABLE: "运行环境不可用",
+      DBT_PACKAGE_NETWORK_ERROR: "依赖下载失败", VALIDATION_EVIDENCE_INCOMPLETE: "验证证据不足",
+    };
+    const actions = { local_edit: "已本地修改", model_continuation: "续跑模型", observed: "已记录",
+      stop_for_infrastructure: "停止并保留现场", validate_saved_files: "本地验证已保存文件",
+      selected_for_build: "加入构建", evidence_incomplete: "未确认差异" };
+    const outcomes = { local_checks_passed: "已通过本地复验", local_checks_failed: "本地复验仍有问题",
+      local_checks_incomplete: "本地复验覆盖不足", parse_only: "仅通过解析",
+      no_project_changes: "未发现项目改动，跳过重建", not_rechecked: "缺少复验证据",
+      recheck_interrupted: "复验中断", model_continuation_interrupted: "模型续跑中断",
+      not_seen_on_recheck: "本次复验未再发现，整体验证仍有问题" };
+    const findings = result.attribution.flatMap(entry => entry.items.map(item => ({ entry, item })));
+    const rows = findings.map(({ entry, item }) => [
+      entry.task_id, entry.round,
+      [...new Set([item.category, ...Object.values(item.file_categories || {})])].map(code => labels[code] || code).join("、"),
+      [actions[item.action] || item.action, outcomes[item.outcome] || item.outcome].filter(Boolean).join(" · "),
+      [item.evidence, item.files?.join("、"), item.detail].filter(Boolean).join(" · "),
+    ]);
+    const table = resultTable(["任务", "轮次", "归因", "处理", "依据"], rows);
+    for (const [index, { entry, item }] of findings.entries()) {
+      if (!item.evidence) continue;
+      const download = element("button", "下载归因日志", "secondary");
+      const params = new URLSearchParams({ task_id: entry.task_id, round: entry.round, evidence: item.evidence });
+      download.onclick = () => safe(() => downloadFile(`${endpoint}/files/diagnostic?${params}`, item.evidence));
+      table.tBodies[0].rows[index].cells[4].append(" ", download);
+    }
+    container.append(element("h3", "运行诊断"), table);
+  }
 }
 
 async function drawEvaluationRequests(container, reports) {
-  const { enabled, stages, groups, items, primary_suite: primary } = await request("/v1/evaluations/requests")
+  const { enabled, stages, gate_errors: gateErrors, groups, items, primary_suite: primary } = await request("/v1/evaluations/requests")
     .then(response => response.json());
   if (currentView !== "evaluation") return;
   const panel = element("section", undefined, "release-panel");
@@ -567,6 +634,17 @@ async function drawEvaluationRequests(container, reports) {
     const stateLabels = { missing: "缺验收记录", pending: "待验收", invalid: "证据校验失败", passed: "已通过" };
     panel.append(element("p", Object.entries(stages).map(([stage, status]) =>
       `${stage} ${stateLabels[status] || status}`).join(" · ")));
+    const reasons = {
+      checksum_mismatch: "证据摘要与验收登记不一致",
+      evidence_missing: "找不到登记的证据文件",
+      evidence_unreadable: "无法读取证据",
+      evidence_outside_record_directory: "证据位于验收目录之外",
+      record_unreadable: "无法读取验收登记",
+      stage_invalid: "验收阶段登记格式有误",
+    };
+    for (const [stage, detail] of Object.entries(gateErrors || {})) {
+      panel.append(element("p", [stage, reasons[detail.reason], detail.evidence].filter(Boolean).join(" · ")));
+    }
   }
   const refresh = element("button", "刷新状态", "secondary");
   refresh.onclick = () => safe(drawView);
@@ -875,6 +953,9 @@ function qualityRulePanel(project) {
       details.append(element("summary", `${item.rule_id} · ${item.verdict}${count}`));
       details.append(element("p", `版本 ${item.version}`));
       if (definition.source_contract) details.append(element("p", `契约 ${definition.source_contract}`));
+      if (definition.source_dependencies?.length) {
+        details.append(element("p", `规则直接读取的数据源 ${definition.source_dependencies.join("、")}`));
+      }
       if (definition.where) details.append(element("p", `适用条件 ${definition.where}`));
       if (definition.expected) details.append(element("pre", JSON.stringify(definition.expected, null, 2)));
       if (definition.assertion_sql) details.append(element("pre", definition.assertion_sql));
@@ -947,6 +1028,514 @@ async function drawReviewPanel(panel, project) {
   panel.replaceChildren(content);
 }
 
+async function drawBusinessAttribution() {
+  const intro = element("p", "先选指标和两个自然月，查看指标变化，再按团队、渠道等维度拆解变化。");
+  dataset.replaceChildren(element("h2", "业务归因分析"), intro);
+  if (!token.value) {
+    dataset.append(element("p", "输入本地访问令牌并连接后，即可分析业务数据。"));
+    return;
+  }
+  const form = element("form", undefined, "attribution-filters");
+  const result = element("section");
+  result.setAttribute("aria-live", "polite");
+  const project = element("select");
+  const metric = element("select");
+  const dimension = element("select");
+  const baseline = element("select");
+  const comparison = element("select");
+  const submit = element("button", "对比指标");
+  project.add(new Option("招聘", "lever"));
+  project.add(new Option("零售", "retail"));
+  for (const [title, select] of [["业务域", project], ["指标", metric], ["分组维度", dimension],
+    ["基期", baseline], ["对比期", comparison]]) {
+    const label = element("label", title);
+    label.append(select);
+    form.append(label);
+  }
+  form.append(submit);
+  dataset.append(form, result);
+
+  const fill = (select, choices) => select.replaceChildren(...choices.map(([value, label]) => new Option(label, value)));
+  let revision = 0;
+  async function loadOptions() {
+    const version = ++revision;
+    submit.disabled = true;
+    for (const control of [metric, dimension, baseline, comparison]) control.disabled = true;
+    result.replaceChildren();
+    const options = await request(`/v1/business-attribution/options?project=${project.value}`).then(r => r.json());
+    if (!form.isConnected || revision !== version) return;
+    fill(metric, options.metrics.map(value => [value.id, value.label]));
+    fill(dimension, options.dimensions.map(value => [value.id, value.label]));
+    fill(baseline, options.months.map(month => [month, month.slice(0, 7)]));
+    fill(comparison, options.months.map(month => [month, month.slice(0, 7)]));
+    if (options.months.length < 2) {
+      result.append(element("p", "该数据源暂不足两个有记录的月份。"));
+      return;
+    }
+    baseline.selectedIndex = 1;
+    for (const control of [metric, dimension, baseline, comparison]) control.disabled = false;
+    submit.disabled = false;
+  }
+  project.onchange = () => safe(loadOptions);
+  for (const control of [metric, dimension, baseline, comparison]) {
+    control.onchange = () => {
+      revision++;
+      submit.disabled = false;
+      result.replaceChildren();
+    };
+  }
+  form.onsubmit = event => {
+    event.preventDefault();
+    const version = ++revision;
+    safe(async () => {
+      submit.disabled = true;
+      try {
+        const data = await request("/v1/business-attribution", { method: "POST",
+          body: JSON.stringify({ project: project.value, metric: metric.value, dimension: dimension.value,
+            baseline: baseline.value, comparison: comparison.value }) }).then(r => r.json());
+        if (!form.isConnected || revision !== version) return;
+        const format = value => new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 4 }).format(Number(value));
+        const signed = value => (Number(value) > 0 ? "+" : "") + format(value);
+        const pct = value => value === null ? "不适用" : format(value) + "%";
+        const breakdown = element("section");
+        breakdown.hidden = true;
+        const toggle = element("button", "展开归因拆解", "secondary");
+        toggle.type = "button";
+        toggle.setAttribute("aria-expanded", "false");
+        toggle.onclick = () => {
+          breakdown.hidden = !breakdown.hidden;
+          toggle.textContent = breakdown.hidden ? "展开归因拆解" : "收起归因拆解";
+          toggle.setAttribute("aria-expanded", String(!breakdown.hidden));
+        };
+        const up = data.segments.find(item => Number(item.change) > 0);
+        const down = data.segments.find(item => Number(item.change) < 0);
+        const name = item => item.segment === null ? "未填写" : item.segment;
+        const highlights = [];
+        if (up) highlights.push(`最大拉动：${name(up)}（${signed(up.change)} ${data.unit}）`);
+        if (down) highlights.push(`最大抵消：${name(down)}（${signed(down.change)} ${data.unit}）`);
+        breakdown.append(element("h3", `按${data.dimension}拆解净变化`),
+          element("p", highlights.join("。") || "各分组均无变化。"),
+          resultTable([data.dimension, "基期", "对比期", "绝对贡献", "净变化占比"], data.segments.map(item => [
+            name(item), format(item.baseline), format(item.comparison), signed(item.change), pct(item.net_share_pct),
+          ])),
+          element("p", "各分组绝对贡献相加等于总变化。正负贡献会相互抵消。净变化为零时不计算占比。该拆解描述分组贡献，无法单独证明因果关系。"));
+        result.replaceChildren(element("h3", data.metric),
+          element("p", `${data.baseline_month.slice(0, 7)} 至 ${data.comparison_month.slice(0, 7)} · ${data.definition}`),
+          resultTable(["基期", "对比期", `净变化（${data.unit}）`, "变化率"], [
+            [format(data.baseline), format(data.comparison), signed(data.change), pct(data.growth_pct)],
+          ]),
+          element("p", `数据来源 ${data.source}`), toggle, breakdown);
+      } finally {
+        if (form.isConnected && revision === version) submit.disabled = false;
+      }
+    });
+  };
+  await loadOptions();
+}
+
+async function drawRepairKnowledge() {
+  dataset.replaceChildren(element("h2", "修复经验"));
+  if (!token.value) {
+    dataset.append(element("p", "输入本地访问令牌后查看和审核。"));
+    return;
+  }
+  const entries = await request("/v1/knowledge/repair-patterns").then(response => response.json());
+  if (currentView !== "repair-knowledge") return;
+  if (!entries.length) {
+    dataset.append(element("p", "暂无经过本地验证的修复经验。"));
+    return;
+  }
+  const states = { CANDIDATE: "待审核", APPROVED: "已批准", REJECTED: "已拒绝", INHERITED: "恢复继承默认决定" };
+  const table = resultTable(["修复经验", "默认状态", "验证记录数", "批准后匹配数", "最近证据摘要", "场景与审核"],
+    entries.map(item => [repairLabels[item.code] || item.code, states[item.status] || item.status,
+      item.verified_occurrences, item.reuse_count, item.evidence_sha256.slice(0, 16), ""]));
+  for (const [index, entry] of entries.entries()) {
+    const cell = table.tBodies[0].rows[index].cells[5];
+    const decisions = element("details");
+    decisions.append(element("summary", "查看场景和审核记录"));
+    const reviewButtons = (container, scope, decision) => {
+      for (const approved of scope ? [true, false, null] : [true, false]) {
+        const label = approved === null ? "继承默认" : approved ? "批准" : "拒绝";
+        const chosen = approved === null ? null : approved ? "APPROVED" : "REJECTED";
+        const button = element("button", label, "secondary");
+        button.disabled = decision === chosen;
+        button.onclick = () => safe(async () => {
+          button.disabled = true;
+          try {
+            await request(`/v1/knowledge/repair-patterns/${entry.code}/decision`, {
+              method: "POST", body: JSON.stringify({ approved, scope }),
+            });
+            if (currentView === "repair-knowledge") await drawRepairKnowledge();
+          } finally {
+            if (button.isConnected) button.disabled = false;
+          }
+        });
+        container.append(button);
+      }
+    };
+    const baseline = element("div", "默认决定 ");
+    reviewButtons(baseline, null, entry.status);
+    decisions.append(baseline);
+    for (const item of entry.scopes || []) {
+      const scoped = element("div");
+      const state = states[item.effective_status];
+      const sourceLabel = item.scope === "cross_file_reconciliation" ? "文件组合" : "数据源";
+      scoped.append(element("span", `${scopeLabels[item.scope]} · ${state}${item.decision ? "" : "（继承）"} · 验证 ${item.verified_occurrences} 次 · ${item.verified_sources ?? 0} 个已验证${sourceLabel} · 批准后匹配 ${item.approved_sources ?? 0} 个${sourceLabel} `));
+      reviewButtons(scoped, item.scope, item.decision);
+      const evidence = element("details");
+      evidence.append(element("summary", "查看近 10 条验证证据"));
+      evidence.ontoggle = () => {
+        if (!evidence.open || evidence.dataset.loaded) return;
+        safe(async () => {
+          const params = new URLSearchParams({ scope: item.scope });
+          const response = await request(`/v1/knowledge/repair-patterns/${entry.code}/evidence?${params}`).then(r => r.json());
+          if (!evidence.isConnected || evidence.dataset.loaded) return;
+          evidence.dataset.loaded = "true";
+          if (!response.evidence.length) {
+            evidence.append(element("p", "暂无带来源摘要的复验记录。"));
+            return;
+          }
+          evidence.append(resultTable(["来源摘要", "证据摘要", "首次复验时间（UTC）", "批准后匹配"],
+            response.evidence.map(row => [row.source_sha256.slice(0, 12), row.evidence_sha256.slice(0, 12),
+              row.verified_at, row.approved_match ? "是" : "否"])));
+        });
+      };
+      scoped.append(evidence);
+      decisions.append(scoped);
+    }
+    if (entry.history?.length) {
+      const history = element("ul");
+      for (const item of entry.history) {
+        history.append(element("li", `${item.reviewed_at} UTC · ${scopeLabels[item.scope] || "默认决定"} · ${states[item.previous_status]} → ${states[item.status]}`));
+      }
+      decisions.append(history);
+    }
+    cell.append(decisions);
+  }
+  dataset.append(table);
+}
+
+const repairLabels = {
+  PROJECTION_PARSE: "投影 SQL 无法解析", PROJECTION_CONTRACT: "投影结构或映射偏离契约",
+  RELATIONAL_PARSE: "SQL 无法解析", JOIN_CONTRACT: "关联方式或关联键偏离契约",
+  TEMPORAL_JOIN_CONTRACT: "历史版本关联条件偏离契约",
+  FILTER_CONTRACT: "筛选范围或条件偏离契约", AGGREGATION_CONTRACT: "聚合表达式或粒度偏离契约",
+  METRIC_FILTER_CONTRACT: "指标统计条件偏离契约",
+  RATIO_CONTRACT: "比率公式、单位或分母处理偏离契约",
+  PERIOD_COMPARISON_CONTRACT: "期间边界或差值计算偏离契约",
+  RECONCILIATION_PARSE: "对账 SQL 无法解析", RECONCILIATION_POPULATION: "对账输入范围偏离契约",
+  RECONCILIATION_SOURCE: "对账来源文件或表偏离契约",
+  RECONCILIATION_KEY: "对账键或双边关联方式偏离契约", RECONCILIATION_COMPARISON: "字段比较或容差偏离契约",
+  RECONCILIATION_RESULT: "差异分类或输出结构偏离契约",
+  RELATIONAL_OUTPUT_CONTRACT: "输出结构偏离契约",
+};
+
+const scopeLabels = {
+  projection: "直接投影", filtered_projection: "筛选投影", joined_projection: "关联投影",
+  aggregate: "全量聚合", grouped_aggregate: "分组聚合", conditional_aggregate: "条件聚合",
+  ratio_aggregate: "比率指标",
+  period_comparison: "跨期比较",
+  temporal_join: "时态关联",
+  reconciliation: "双边对账",
+  cross_file_reconciliation: "跨文件对账",
+};
+
+const repairEvidenceLabels = {
+  NEW_SOURCE: "新增数据源证据", ADDITIONAL_CHECK: "已有数据源新增证据", REPLAY: "证据已记录",
+};
+
+async function drawContractRunner() {
+  dataset.replaceChildren(element("h2", "通用建模"));
+  if (!token.value) {
+    dataset.append(element("p", "输入本地访问令牌并连接后，即可验证业务数据契约。"));
+    return;
+  }
+  const response = await request("/v1/contract-runner/datasets").then(r => r.json());
+  if (currentView !== "contract-runner") return;
+  if (!response.datasets.length) {
+    dataset.append(element("p", "将本地 DuckDB 文件放入 workspaces/contract-datasets，再刷新本页。"));
+    return;
+  }
+  const form = element("form");
+  const source = element("select");
+  for (const name of response.datasets) source.add(new Option(name, name));
+  const rightSource = element("select");
+  rightSource.add(new Option("与左侧使用同一文件", ""));
+  for (const name of response.datasets) rightSource.add(new Option(name, name));
+  const catalog = element("details");
+  catalog.append(element("summary", "查看源表和字段"));
+  const metadata = element("pre");
+  catalog.append(metadata);
+  const loadCatalog = () => safe(async () => {
+    const selected = source.value;
+    const right = rightSource.value;
+    metadata.textContent = "正在读取字段目录…";
+    const descriptions = await Promise.all([...new Set([selected, right].filter(Boolean))].map(async name => {
+      const params = new URLSearchParams({ dataset: name });
+      const { tables, truncated } = await request(`/v1/contract-runner/catalog?${params}`).then(r => r.json());
+      const entries = tables.map(table =>
+        `${table.schema_name}.${table.table}\n${table.columns.map(column => `  ${column.name}  ${column.type}`).join("\n")}`);
+      if (truncated) entries.push("目录最多展示 4,000 个字段。");
+      return `${name}\n${entries.join("\n\n") || "该数据集没有可用的字段。"}`;
+    }));
+    if (!catalog.isConnected || selected !== source.value || right !== rightSource.value) return;
+    metadata.textContent = descriptions.join("\n\n");
+  });
+  catalog.ontoggle = () => { if (catalog.open) loadCatalog(); };
+  source.onchange = () => { if (catalog.open) loadCatalog(); };
+  const contract = element("textarea");
+  contract.required = true;
+  contract.rows = 10;
+  contract.placeholder = "粘贴数据契约 JSON";
+  const example = element("details");
+  example.append(element("summary", "查看双边对账契约示例"), element("pre", JSON.stringify({
+    task: "reconciliation",
+    left: { schema_name: "main", table: "left_table" },
+    right: { schema_name: "main", table: "right_table" },
+    keys: [{ left: "id", right: "id" }],
+    comparisons: { quantity: { left: "amount", right: "quantity", tolerance: "0.01" } },
+  }, null, 2)));
+  const candidate = element("textarea");
+  candidate.rows = 5;
+  candidate.placeholder = "留空时按契约生成 SQL";
+  const preview = element("input");
+  preview.type = "checkbox";
+  preview.checked = true;
+  const previewChoice = element("label");
+  previewChoice.append(preview, document.createTextNode(" 验证通过后预览最多 20 行"));
+  const submit = element("button", "验证并生成 SQL");
+  const showGuidance = element("button", "查看适用修复经验", "secondary");
+  showGuidance.type = "button";
+  const preflight = element("button", "预检输入与候选 SQL", "secondary");
+  preflight.type = "button";
+  const guidance = element("div");
+  guidance.setAttribute("aria-live", "polite");
+  const inspection = element("div");
+  inspection.setAttribute("aria-live", "polite");
+  const buildPayload = () => ({
+    dataset: source.value, right_dataset: rightSource.value || null, contract: JSON.parse(contract.value),
+    candidate: candidate.value.trim() || null,
+  });
+  let inspectionVersion = 0;
+  let inputRevision;
+  let needsPreflight = false;
+  const clearInspection = () => {
+    inspectionVersion += 1;
+    if (inputRevision || needsPreflight) {
+      needsPreflight = true;
+      inspection.replaceChildren(element("p", "输入已修改，请重新预检。"));
+    } else inspection.replaceChildren();
+    inputRevision = undefined;
+  };
+  for (const field of [source, rightSource, contract, candidate]) field.addEventListener("input", clearInspection);
+  preflight.onclick = () => safe(async () => {
+    const version = ++inspectionVersion;
+    preflight.disabled = true;
+    inspection.replaceChildren(element("p", "正在检查来源和候选 SQL…"));
+    try {
+      const report = await request("/v1/contract-runner/preflight", {
+        method: "POST", body: JSON.stringify(buildPayload()),
+      }).then(response => response.json());
+      if (!form.isConnected || version !== inspectionVersion) return;
+      const { draft_findings: findings, guidance: suggestions, input_revision: revision, ...checks } = report;
+      inputRevision = revision;
+      needsPreflight = !revision;
+      const blocked = {
+        SOURCE_CONTRACT_FAILED: "源表、字段或类型与契约不符。",
+        INPUT_CONTRACT_FAILED: "符合条件的输入不足。",
+        JOIN_DATA_CONTRACT_FAILED: "关联或历史版本校验未通过。",
+        RECONCILIATION_INPUT_FAILED: "输入侧存在空键、重复键或行数不足。",
+      };
+      inspection.replaceChildren(element("h3", "预检结果"), element("p",
+        report.status === "PREFLIGHT_READY" ? "输入检查通过，可继续执行正式 SQL 校验。" : blocked[report.status]));
+      if (findings?.length) {
+        inspection.append(resultTable(["候选 SQL 偏差", "影响范围", "匹配已审核经验"],
+          findings.map(item => [repairLabels[item.category], item.affected.join("、"), item.approved_guidance ? "是" : "否"])));
+      } else if (report.candidate_provided) {
+        inspection.append(element("p", "候选 SQL 与契约结构一致。"));
+      }
+      if (suggestions?.length) {
+        const list = element("ul");
+        for (const item of suggestions) list.append(element("li", repairLabels[item.code]));
+        inspection.append(element("h4", "适用的已审核经验"), list);
+      }
+      const detail = element("details");
+      detail.open = report.status !== "PREFLIGHT_READY";
+      detail.append(element("summary", "输入检查证据"), element("pre", JSON.stringify(checks, null, 2)));
+      inspection.append(detail);
+    } catch (error) {
+      if (version === inspectionVersion) inspection.replaceChildren(element("p", "预检未完成。"));
+      throw error;
+    } finally {
+      preflight.disabled = false;
+    }
+  });
+  rightSource.onchange = () => {
+    guidance.replaceChildren();
+    if (catalog.open) loadCatalog();
+  };
+  contract.addEventListener("input", () => guidance.replaceChildren());
+  showGuidance.onclick = () => safe(async () => {
+    const draft = contract.value;
+    const right = rightSource.value;
+    showGuidance.disabled = true;
+    try {
+      const payload = JSON.parse(draft);
+      const suggestions = await request(`/v1/contract-runner/guidance?cross_file=${Boolean(right)}`, {
+        method: "POST", body: JSON.stringify(payload),
+      }).then(response => response.json());
+      if (!form.isConnected || contract.value !== draft || rightSource.value !== right) return;
+      guidance.replaceChildren(element("p", `任务场景 · ${scopeLabels[suggestions.scope]}`));
+      if (!suggestions.guidance.length) {
+        guidance.append(element("p", "当前契约暂无符合条件的已批准修复经验。"));
+        return;
+      }
+      const list = element("ul");
+      for (const item of suggestions.guidance) {
+        list.append(element("li", `${repairLabels[item.code]} · 已复验 ${item.verified_occurrences} 次`));
+      }
+      guidance.append(list);
+    } finally {
+      showGuidance.disabled = false;
+    }
+  });
+  const status = element("p");
+  status.setAttribute("role", "status");
+  const result = element("section");
+  for (const [name, field] of [["业务数据集", source], ["右侧数据集（跨文件对账）", rightSource],
+    ["任务契约", contract], ["候选 SQL（可选）", candidate]]) {
+    const label = element("label", name);
+    label.append(field);
+    form.append(label);
+    if (field === rightSource) form.append(catalog);
+    if (field === contract) form.append(example);
+  }
+  form.append(previewChoice, preflight, submit, showGuidance, guidance, inspection);
+  dataset.append(form, status, result);
+  form.onsubmit = event => {
+    event.preventDefault();
+    safe(async () => {
+      if (needsPreflight) {
+        status.textContent = "请完成新的预检后再执行。";
+        return;
+      }
+      submit.disabled = true;
+      source.disabled = true;
+      rightSource.disabled = true;
+      contract.disabled = true;
+      candidate.disabled = true;
+      result.replaceChildren();
+      status.textContent = "正在校验数据契约…";
+      try {
+        const response = await request("/v1/contract-runner/run", { method: "POST", body: JSON.stringify({
+          ...buildPayload(),
+          input_revision: inputRevision,
+          preview_limit: preview.checked ? 20 : 0,
+        }) }).then(r => r.json());
+        if (!form.isConnected) return;
+        const messages = {
+          PASSED: response.repair ? "已按契约生成并复验修复后的 SQL。" : "契约验证通过。",
+          SOURCE_CONTRACT_FAILED: "源表、字段、筛选值或关联键类型与契约不符。",
+          INPUT_CONTRACT_FAILED: response.input_checks?.missing_required_period
+            ? "基期或对比期缺少必需的输入记录。" : "符合筛选条件的输入记录数低于契约要求。",
+          JOIN_DATA_CONTRACT_FAILED: "关联键、历史有效期或必需匹配未通过。",
+          OUTPUT_CONTRACT_FAILED: "输出行数、粒度、非空或指标校验未通过。",
+          RECONCILIATION_INPUT_FAILED: "双边输入存在空键、重复键或行数不足。",
+          RECONCILIATION_MISMATCH: "对账发现超出阈值的差异或无效数值。",
+        };
+        status.textContent = messages[response.status] || response.status;
+        const { preview: sample, sql, ...evidence } = response;
+        if (response.repairs?.length) {
+          const findings = element("ul");
+          for (const repair of response.repairs) {
+            const title = repairLabels[repair.category] || repair.category;
+            const names = repair.affected_joins || repair.affected_outputs || [];
+            const outputs = names.length ? `（${names.join("、")}）` : "";
+            const observation = repair.verification_status === "INSUFFICIENT_COVERAGE"
+              ? "样本覆盖不足，未登记经验" : repairEvidenceLabels[repair.evidence_kind];
+            findings.append(element("li", observation ? `${title}${outputs} · ${observation}` : title + outputs));
+          }
+          result.append(findings);
+        }
+        if (response.reconciliation_inputs) {
+          result.append(element("h3", "双边输入校验"), resultTable(["输入侧", "筛选后行数", "空键行数", "重复键组数", "要求最少行数"],
+            Object.entries(response.reconciliation_inputs).map(([side, input]) => [
+              side === "left" ? "左侧" : "右侧", input.rows, input.null_key_rows, input.duplicate_key_groups, input.min_rows,
+            ])));
+        }
+        if (response.reconciliation) {
+          const labels = { MATCHED: "字段一致", LEFT_ONLY: "仅左侧存在", RIGHT_ONLY: "仅右侧存在",
+            MISMATCH: "字段差异", INVALID_VALUE: "无效数值" };
+          const { counts, comparisons, limits } = response.reconciliation;
+          result.append(element("h3", "对账汇总"), resultTable(["分类", "行数", "允许行数"],
+            Object.entries(counts).map(([name, count]) => [labels[name], count, limits[name]])));
+          result.append(element("h3", "字段检查"), resultTable(["比较字段", "有效双边样本", "差异行数", "无效行数"],
+            Object.entries(comparisons).map(([name, count]) => [
+              name, count.comparable_rows, count.different_rows, count.invalid_value_rows,
+            ])));
+          const groups = response.reconciliation.group_gate;
+          if (groups) {
+            result.append(element("h3", "分组差异校验"), element("p", `${groups.failed_groups} 个分组超出阈值，最多显示 20 组。`));
+            if (groups.examples.length) result.append(resultTable(
+              [...groups.key_positions.map(index => `业务键 ${index}`), "仅左侧", "仅右侧", "字段差异"],
+              groups.examples.map(group => [...group.keys, group.left_only, group.right_only, group.mismatched])));
+          }
+        }
+        const temporal = (response.join_checks || []).filter(join => join.validity);
+        if (temporal.length) {
+          result.append(element("h3", "历史版本校验"), resultTable(
+            ["关联", "无效版本行", "重叠版本行", "无效事件时间", "无有效版本", "通过"],
+            temporal.map(join => [join.alias, join.validity.invalid_history_rows, join.validity.overlapping_history_rows,
+              join.validity.invalid_event_time_rows, join.validity.no_active_version_rows, join.passed ? "是" : "否"])));
+        }
+        if (response.checks?.ratio_checks) {
+          const policies = { null: "返回空值", zero: "返回零（分子有值时）", fail: "阻断" };
+          const rows = Object.entries(response.checks.ratio_checks).map(([name, check]) => [
+            name, policies[check.zero_denominator], check.zero_denominator_rows, check.missing_operand_rows,
+            check.non_finite_operand_rows, check.non_finite_rows,
+          ]);
+          result.append(element("h3", "比率校验"), resultTable(
+            ["指标", "零分母处理", "分母为零", "分子或分母缺失", "非有限输入", "非有限结果"], rows));
+        }
+        if (response.input_checks?.baseline) {
+          const { baseline, comparison, baseline_rows, comparison_rows } = response.input_checks;
+          const groups = response.checks?.period_checks;
+          result.append(element("h3", "期间校验"), resultTable(
+            ["期间", "开始日期", "截止日期（不含）", "关联前记录数", "关联后缺数据的分组数"], [
+              ["基期", baseline.start, baseline.end, baseline_rows, groups?.baseline_empty_groups],
+              ["对比期", comparison.start, comparison.end, comparison_rows, groups?.comparison_empty_groups],
+            ]));
+        }
+        if (sample) {
+          result.append(element("h3", response.reconciliation ? "差异预览" : "结果预览"));
+          if (sample.rows.length) {
+            const table = resultTable(sample.columns, sample.rows.map(row => row.map(value => value ?? "NULL")));
+            result.append(table);
+            const total = sample.total_rows ?? response.checks?.rows ?? sample.rows.length;
+            const range = sample.limited ? `展示 ${sample.rows.length} / ${total} 行` : `共 ${sample.rows.length} 行`;
+            result.append(element("p", `${range}，单元格最多显示 ${sample.cell_limit} 个字符。`));
+          } else result.append(element("p", response.reconciliation ? "没有发现对账差异。" : "结果为空。"));
+        }
+        if (sql) result.append(element("h3", "生成的 SQL"), element("pre", sql));
+        const details = element("details");
+        details.open = response.status !== "PASSED";
+        details.append(element("summary", "校验证据"), element("pre", JSON.stringify(evidence, null, 2)));
+        result.append(details);
+      } catch (error) {
+        if (error.status === 409 && inputRevision) clearInspection();
+        status.textContent = "本次验证未完成。";
+        throw error;
+      } finally {
+        submit.disabled = false;
+        source.disabled = false;
+        rightSource.disabled = false;
+        contract.disabled = false;
+        candidate.disabled = false;
+      }
+    });
+  };
+}
+
 async function drawView() {
   workflow.hidden = currentView !== "workflow";
   dataset.hidden = ["workflow", "agent"].includes(currentView);
@@ -958,6 +1547,9 @@ async function drawView() {
     return;
   }
   if (currentView === "scripts") return drawScripts();
+  if (currentView === "analysis") return drawBusinessAttribution();
+  if (currentView === "repair-knowledge") return drawRepairKnowledge();
+  if (currentView === "contract-runner") return drawContractRunner();
   const retailQuality = currentView === "quality" && assetProject === "retail";
   const views = {
     assets: { path: `/v1/assets?${new URLSearchParams({ project_id: assetProject, offset: assetOffset, limit: assetPageSize, search: assetSearch })}`,
@@ -1315,9 +1907,8 @@ for (const button of document.querySelectorAll("[data-view]")) {
     await drawView();
   });
 }
-
-fetch("/health").then(async response => {
-  if (response.ok && (await response.json()).metadata === "ready") {
-    document.getElementById("server-entry").hidden = true;
-  }
-}).catch(() => {});
+if (window.location.hash === "#analysis") {
+  document.querySelector('[data-view="analysis"]').click();
+} else if (window.location.hash === "#contract-runner") {
+  document.querySelector('[data-view="contract-runner"]').click();
+}
