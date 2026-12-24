@@ -7,10 +7,15 @@
 | 功能 | 在工作台中完成的操作 |
 | --- | --- |
 | Agent 对话 | 选择业务域，澄清指标、数据粒度和验收口径 |
+| Web 与终端协作 | 恢复同一会话和运行历史，共享含附件、证据和运行配置的追问队列，并在终端管理模型、技能、工具和知识库 |
 | 工作流 | 查看任务和实时事件，答复 Agent 的澄清问题，重试失败任务，查看产物 |
+| 数据源连接 | 配置 28 类连接器，通过只读策略、查询限行、超时、字段脱敏和 SQL 审计控制访问。已有 21 类通过本机实机联调 |
 | 数据资产与语义 | 浏览 dbt 模型、血缘和质量结果，审核语义与参考 SQL 后同步到知识库 |
+| 业务数据分析 | 执行指标归因、对账与数据契约核对，将结果保存为可复查的工作台产物 |
 | 调度与展示 | 使用 Airflow 重放经验证的 SQL，通过 Superset 查看候选或已发布数据 |
 | 评测 | 使用原版评分器记录任务级结果、执行证据和可取得的 Token 用量 |
+
+[功能清单与联调状态](docs/workbench-implementation-gaps.md) · [操作说明](docs/operations.md)
 
 ```mermaid
 flowchart LR
@@ -62,16 +67,17 @@ flowchart LR
 
 ## 本地启动
 
-已验证环境为 Windows PowerShell、Python 3.12、`uv` 和 Docker Desktop Linux 容器。首次启动前按运行手册准备依赖和两个业务域的源数据，并生成招聘工作区使用的本地数据库。 [本地运行手册](docs/operations.md) · [招聘数据校验值](locks/data-sha256.txt) · [零售数据校验值](locks/retail-source.txt)
+从 GitHub 克隆后，在 Windows 上准备 Python 3.12、`uv` 和运行中的 Docker Desktop Linux 引擎。在项目根目录运行下列命令。安装脚本会下载锁定的运行依赖、源库和资产，准备工作台与 dbt 环境，并生成本地招聘数据库。 [复现说明](docs/reproduce.md)
 
 在项目根目录创建本地配置。如果已有 `.env`，沿用现有文件。填写 `PLATFORM_DB_PASSWORD`、`PLATFORM_API_TOKEN`，并为启用的对话或评测提供对应模型的密钥。工作台对话使用 `DASHSCOPE_API_KEY`，DeepSeek 正式评测读取 `DEEPSEEK_API_KEY`。 [配置模板](.env.example)
 
 ```powershell
-if (-not (Test-Path .env)) { Copy-Item .env.example .env }
-uv venv --python 3.12
-uv pip sync requirements.lock
-.venv/Scripts/python.exe -m platform_app.runtime.prepare_fastembed
-.venv/Scripts/python.exe -m platform_app.runtime.prepare_agent_web
+uv run --no-project --python 3.12 python scripts/bootstrap.py
+```
+
+本地配置填好后，启动服务和工作台。
+
+```powershell
 docker compose --env-file .env -f deploy/compose.yaml --profile metadata --profile retail up -d --build --wait
 .venv/Scripts/python.exe -m uvicorn platform_app.api:app --host 127.0.0.1 --port 8010
 ```
@@ -92,6 +98,7 @@ docker compose --env-file .env -f deploy/compose.yaml --profile metadata --profi
 | `projects/shared/` | 两个工作区共用的需求澄清规则 |
 | `deploy/` | Agent、PostgreSQL、Airflow、Superset 的本地部署 |
 | `evaluation/` | 固定样本、实验计划和评测入口 |
+| `scripts/` | 干净克隆后的依赖与数据准备入口 |
 | `locks/` | 依赖版本、上游提交及数据校验值 |
 
 ```powershell

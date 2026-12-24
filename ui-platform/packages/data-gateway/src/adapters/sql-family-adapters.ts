@@ -45,6 +45,7 @@ export class PostgreSqlAdapter implements DataSourceAdapter {
     signal?: AbortSignal | undefined
   ): Promise<Record<string, unknown>[]> {
     throwIfAborted(signal);
+    const tls = databaseTls(this.config);
     const pool = new Pool({
       host: stringConfig(this.config, "host"),
       port: numberConfig(this.config, "port", 5432),
@@ -52,13 +53,17 @@ export class PostgreSqlAdapter implements DataSourceAdapter {
       user: stringConfig(this.config, "username"),
       password: stringConfig(this.config, "password"),
       max: 1,
+      ...(tls ? { ssl: tls } : {}),
+      connectionTimeoutMillis: numberConfig(this.config, "timeoutMs", 30000),
       statement_timeout: numberConfig(this.config, "timeoutMs", 30000)
     });
     let client: PoolClient | undefined;
-    let aborted = false;
+    let released = false;
     const abort = (): void => {
-      aborted = true;
-      client?.release(true);
+      if (client && !released) {
+        released = true;
+        client.release(true);
+      }
     };
     try {
       signal?.addEventListener("abort", abort, { once: true });
@@ -71,8 +76,8 @@ export class PostgreSqlAdapter implements DataSourceAdapter {
       return result.rows.filter(isRecord);
     } finally {
       signal?.removeEventListener("abort", abort);
-      if (client) {
-        client.release(aborted);
+      if (client && !released) {
+        client.release(Boolean(signal?.aborted));
       }
       await pool.end();
     }
@@ -80,6 +85,8 @@ export class PostgreSqlAdapter implements DataSourceAdapter {
 }
 
 export class MySqlAdapter implements DataSourceAdapter {
+  protected readonly serverReadOnlyTransaction: boolean = true;
+
   constructor(private readonly config: Record<string, unknown>) {}
 
   async inspectSchema(input: AdapterExecutionInput = {}): Promise<Omit<SchemaSummary, "datasource_id">> {
@@ -114,28 +121,35 @@ export class MySqlAdapter implements DataSourceAdapter {
     signal?: AbortSignal | undefined
   ): Promise<Record<string, unknown>[]> {
     throwIfAborted(signal);
+    const tls = databaseTls(this.config);
     const connection = await createConnection({
       host: stringConfig(this.config, "host"),
       port: numberConfig(this.config, "port", 3306),
       database: stringConfig(this.config, "database"),
       user: stringConfig(this.config, "username"),
       password: stringConfig(this.config, "password"),
+      ...(tls ? { ssl: { ...tls, verifyIdentity: true } } : {}),
       connectTimeout: numberConfig(this.config, "timeoutMs", 30000)
     });
+    let destroyed = false;
     const abort = (): void => {
+      destroyed = true;
       void connection.destroy();
     };
     try {
       signal?.addEventListener("abort", abort, { once: true });
-      // SET TRANSACTION must run before a transaction starts (MySQL/MariaDB).
-      await connection.query("SET TRANSACTION READ ONLY");
-      await connection.beginTransaction();
+      if (signal?.aborted) abort();
+      throwIfAborted(signal);
+      if (this.serverReadOnlyTransaction) {
+        await connection.query("SET TRANSACTION READ ONLY");
+        await connection.beginTransaction();
+      }
       const [rows] = await connection.query<RowDataPacket[]>(sql, values);
-      await connection.rollback();
+      if (this.serverReadOnlyTransaction) await connection.rollback();
       return rows.filter(isRecord);
     } finally {
       signal?.removeEventListener("abort", abort);
-      await connection.end();
+      if (!destroyed) await connection.end();
     }
   }
 }
@@ -152,16 +166,21 @@ export class DorisAdapter extends MySqlAdapter {}
 
 export class MariaDbAdapter extends MySqlAdapter {}
 
-export class TiDbAdapter extends MySqlAdapter {}
+export class TiDbAdapter extends MySqlAdapter {
+  // TiDB does not enforce READ ONLY transactions. Use a database account with SELECT grants only.
+  protected override readonly serverReadOnlyTransaction = false;
+}
 
 export class OceanBaseAdapter extends MySqlAdapter {}
 
 const applyStandardLimit = (sql: string, limit: number): string => {
-  if (/\bLIMIT\s+\d+\b/iu.test(sql)) {
-    return sql;
-  }
-
   return `SELECT * FROM (${sql}) AS readonly_query LIMIT ${limit}`;
+};
+
+const databaseTls = (config: Record<string, unknown>) => {
+  const ca = typeof config.tlsCa === "string" ? config.tlsCa.trim().replaceAll("\\n", "\n") : "";
+  if (config.tls !== true && !ca) return undefined;
+  return { rejectUnauthorized: true, ...(ca ? { ca } : {}) };
 };
 
 const rowsToTableResult = (rows: unknown[]): TableResult => {

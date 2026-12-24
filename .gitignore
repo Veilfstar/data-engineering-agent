@@ -19,3 +19,7 @@ vendor/
 *.zip
 *.pyc
 projects/retail/data-repairs-*/corrections.json
+!projects/retail/data-repairs-v11/corrections.json
+/bootstrap-*/
+/projects/recruitment/.datus/
+/projects/retail/.datus/

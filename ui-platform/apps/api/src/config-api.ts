@@ -83,10 +83,12 @@ import {
 } from "./session-branching.js";
 import { buildSessionTraceDag } from "./trace-dag.js";
 import { readMultipartFiles, readMultipartUpload } from "./upload-parser.js";
+import { runLocalAttribution, runLocalContract, snapshotDatasource } from "./local-contracts.js";
 import { knowledgeDocumentTextFromFile } from "./knowledge-document-text.js";
 import { resolveLiveSessionActiveRun } from "./stale-active-runs.js";
 
 const MAX_JSON_BODY_BYTES = 1024 * 1024;
+const MAX_FOLLOWUP_BODY_BYTES = 32 * MAX_JSON_BODY_BYTES;
 const DEFAULT_WORKSPACE_ID = "default";
 
 /**
@@ -179,6 +181,11 @@ const routeConfigRequest = async (
   }
   if (root === "datasources") {
     return handleDatasourceRequest(request, segments.slice(1), context);
+  }
+  if (root === "local-contracts" && request.method === "POST") {
+    if (segments[1] === "snapshot") return ok(await snapshotDatasource(await readJsonBody(request), context), 201);
+    if (segments[1] === "run") return ok(await runLocalContract(await readJsonBody(request), context));
+    if (segments[1] === "attribution") return ok(await runLocalAttribution(await readJsonBody(request), context));
   }
   if (root === "datalink" || root === "datagraph") {
     return handleDatalinkRequest(request, segments.slice(1), context);
@@ -422,6 +429,9 @@ const handleSessionRequest = async (
   }
   if (!sessionId) {
     return fail(400, "BAD_REQUEST", "Session id is required.");
+  }
+  if (action === "followups") {
+    return handleSessionFollowups(request, sessionId, context);
   }
   if (!action && request.method === "PATCH") {
     const body = await readJsonBody(request);
@@ -748,6 +758,91 @@ const handleDatasourceRequest = async (
   return methodNotAllowed();
 };
 
+const handleSessionFollowups = async (
+  request: IncomingMessage,
+  sessionId: string,
+  context: Required<ConfigApiContext>,
+): Promise<ConfigApiResponse> => {
+  const { db, sessions } = context.metadataStore;
+  const userId = context.userId;
+  if (!sessions.get({ user_id: userId, session_id: sessionId })) {
+    return fail(404, "RESOURCE_NOT_FOUND", "Session not found.");
+  }
+  const now = Date.now();
+  if (request.method === "GET") {
+    return ok({ prompts: db.prepare(`SELECT id, text, created_at AS createdAt, payload_json IS NOT NULL AS rich,
+      COALESCE(claim_until > ?, 0) AS claimed FROM session_followups
+      WHERE user_id = ? AND session_id = ? ORDER BY serial`).all(now, userId, sessionId) });
+  }
+  if (request.method !== "POST") return methodNotAllowed();
+  const input = await readJsonBody(request, MAX_FOLLOWUP_BODY_BYTES);
+  const id = stringValue(input.id);
+  const token = stringValue(input.token);
+  const text = stringValue(input.text)?.trim();
+  switch (input.operation) {
+    case "enqueue": {
+      if (!id || id.length > 128 || !text || text.length > 32000) throw new Error("FOLLOWUP_INPUT_INVALID");
+      const payload = parseFollowupPayload(input.payload);
+      const inserted = db.prepare(`INSERT INTO session_followups (user_id, session_id, id, text, created_at, payload_json)
+        SELECT ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) < 100 AND
+          COALESCE(SUM(LENGTH(CAST(payload_json AS BLOB))), 0) + ? <= ?
+          FROM session_followups WHERE user_id = ? AND session_id = ?)
+        ON CONFLICT (user_id, session_id, id) DO NOTHING`).run(userId, sessionId, id, text, now, payload,
+          payload === null ? 0 : Buffer.byteLength(payload), 2 * MAX_FOLLOWUP_BODY_BYTES, userId, sessionId);
+      if (inserted.changes || db.prepare("SELECT 1 FROM session_followups WHERE user_id = ? AND session_id = ? AND id = ?").get(userId, sessionId, id)) return ok({ id });
+      return fail(409, "CONFLICT", "The session follow-up queue has reached its storage limit.");
+    }
+    case "claim": {
+      if (!token || token.length > 128) throw new Error("FOLLOWUP_TOKEN_REQUIRED");
+      const activeRun = resolveLiveSessionActiveRun({
+        metadataStore: context.metadataStore, runCancelRegistry: context.runCancelRegistry, userId, sessionId,
+      });
+      if (activeRun) return ok({ prompt: null });
+      const prompt = db.prepare(`UPDATE session_followups SET claim_token = ?, claim_until = ?
+        WHERE serial = (SELECT serial FROM session_followups WHERE user_id = ? AND session_id = ? ORDER BY serial LIMIT 1)
+          AND (claim_until IS NULL OR claim_until <= ? OR claim_token = ?)
+        RETURNING id, text, created_at AS createdAt, payload_json`).get(token, now + 60000, userId, sessionId, now, token);
+      if (!prompt) return ok({ prompt: null });
+      const { payload_json, ...metadata } = prompt;
+      return ok({ prompt: { ...metadata, ...(typeof payload_json === "string" ? { payload: JSON.parse(payload_json) } : {}) } });
+    }
+    case "complete":
+    case "release": {
+      if (!id || !token) throw new Error("FOLLOWUP_CLAIM_REQUIRED");
+      const statement = input.operation === "complete" ? "DELETE FROM session_followups" :
+        "UPDATE session_followups SET claim_token = NULL, claim_until = NULL";
+      const result = db.prepare(`${statement} WHERE user_id = ? AND session_id = ? AND id = ? AND claim_token = ?`)
+        .run(userId, sessionId, id, token);
+      return ok({ changed: result.changes > 0 });
+    }
+    case "delete": {
+      if (!id) throw new Error("FOLLOWUP_ID_REQUIRED");
+      const result = db.prepare(`DELETE FROM session_followups WHERE user_id = ? AND session_id = ?
+        AND id = ? AND (claim_until IS NULL OR claim_until <= ?)`).run(userId, sessionId, id, now);
+      return ok({ changed: result.changes > 0 });
+    }
+    default:
+      throw new Error("FOLLOWUP_OPERATION_INVALID");
+  }
+};
+
+const parseFollowupPayload = (payload: unknown): string | null => {
+  if (payload === undefined) return null;
+  if (!isRecord(payload) || !Array.isArray(payload.attachments) || !isRecord(payload.forwardedProps)
+      || !isRecord(payload.forwardedProps.run_config)) throw new Error("FOLLOWUP_PAYLOAD_INVALID");
+  const attachments = (payload.attachments as unknown[]).map(part => {
+    if (!isRecord(part) || typeof part.type !== "string" || !isRecord(part.source)) throw new Error("FOLLOWUP_ATTACHMENT_INVALID");
+    const { type, value, mimeType } = part.source;
+    if (typeof value !== "string" || !(type === "url" && /^uploads\/[^\\\x00]+$/u.test(value)
+      && value.split("/").every(segment => segment && segment !== "." && segment !== "..")
+      || type === "data" && typeof mimeType === "string" && /^image\/(png|jpeg|webp|gif)$/u.test(mimeType)
+      && /^[A-Za-z0-9+/]+=*$/u.test(value))) throw new Error("FOLLOWUP_ATTACHMENT_INVALID");
+    return part;
+  });
+  const { datasourceId, checkpointId, checkpoint_id, run_config } = payload.forwardedProps;
+  return JSON.stringify({ attachments, forwardedProps: { datasourceId, checkpointId, checkpoint_id, run_config } });
+};
+
 const handleDatalinkRequest = async (
   request: IncomingMessage,
   segments: string[],
@@ -765,7 +860,7 @@ const handleDatalinkRequest = async (
   const serverId = decodeURIComponent(target);
   const resource = getDatalinkServer(context, serverId);
   if (action === "graph" && request.method === "GET") {
-    const result = await callDatalinkApi(resource, context, "/show");
+    const result = await readDatalink(resource, context, "show");
     return ok({
       graph: normalizeDatalinkGraph(result),
       server: datalinkServerDto(resource)
@@ -779,9 +874,10 @@ const handleDatalinkRequest = async (
     }
     const maxNodes = numberValue(body.maxNodes) ?? numberValue(body.max_nodes);
     const focus = stringValue(body.focus);
-    const result = await callDatalinkApi(resource, context, "/explore", {
+    const result = await readDatalink(resource, context, "explore", {
       query,
-      ...(maxNodes !== undefined ? { max_nodes: Math.floor(maxNodes) } : {}),
+      mask_credential: true,
+      ...(maxNodes !== undefined ? { max_nodes: Math.max(1, Math.min(100, Math.floor(maxNodes))) } : {}),
       ...(focus ? { focus } : {})
     });
     return ok({ result: result.text, server: datalinkServerDto(resource) });
@@ -897,6 +993,47 @@ const datalinkToolManifest = (resource: ConfigResourceRecord): Array<{ name: str
   });
 };
 
+const readDatalink = async (
+  resource: ConfigResourceRecord,
+  context: Required<ConfigApiContext>,
+  operation: "show" | "explore",
+  args?: Record<string, unknown>
+): Promise<DatalinkApiCallResult> => {
+  if (stringValue(resource.payload.apiUrl)) {
+    try {
+      return await callDatalinkApi(resource, context, `/${operation}`, args);
+    } catch (error) {
+      if (!(error instanceof DatalinkHttpError) || ![404, 405, 501].includes(error.status)) throw error;
+    }
+  }
+  const timeout = numberValue(resource.payload.timeoutMs) ?? DEFAULT_DATALINK_API_TIMEOUT_MS;
+  return withMcpClient(resource, datalinkMcpHeaders(resource, context, true), async client => {
+    const { tools } = await client.listTools(undefined, { timeout });
+    const allowlist = mcpToolAllowlistValue(resource.payload.toolAllowlist);
+    const tool = mcpToolAllowlistCandidates(`datalink_${operation}`).find(name =>
+      tools.some(candidate => candidate.name === name) && matchesMcpToolAllowlist(resource.id, name, allowlist));
+    if (!tool) throw new Error("DATALINK_READ_TOOL_NOT_FOUND");
+    const result = await client.callTool({ name: tool, ...(args ? { arguments: args } : {}) }, undefined, { timeout });
+    if (result.isError) throw new Error("DATALINK_MCP_QUERY_FAILED");
+    const content = arrayValue(result.content) ?? [];
+    const text = content.flatMap(part => isRecord(part) && part.type === "text" && typeof part.text === "string" ? [part.text] : []).join("\n");
+    if (result.structuredContent) return { data: result.structuredContent, text: datalinkApiResponseText(result.structuredContent) };
+    if (!text) throw new Error("DATALINK_MCP_EMPTY_RESPONSE");
+    try {
+      const data: unknown = JSON.parse(text);
+      return { data, text: datalinkApiResponseText(data) };
+    } catch {
+      return { data: text, text };
+    }
+  });
+};
+
+class DatalinkHttpError extends Error {
+  constructor(readonly status: number) {
+    super(`DATALINK_API_FAILED:${status}`);
+  }
+}
+
 const callDatalinkApi = async (
   resource: ConfigResourceRecord,
   context: Required<ConfigApiContext>,
@@ -922,9 +1059,7 @@ const callDatalinkApi = async (
     throw new Error(`DATALINK_API_REQUEST_FAILED:${error instanceof Error ? error.message : String(error)}`);
   }
   const text = await response.text();
-  if (!response.ok) {
-    throw new Error(`DATALINK_API_FAILED:${response.status}:${text}`);
-  }
+  if (!response.ok) throw new DatalinkHttpError(response.status);
   if (!response.headers.get("content-type")?.includes("application/json")) {
     return { data: text, text };
   }
@@ -956,7 +1091,8 @@ const datalinkApiEndpoint = (resource: ConfigResourceRecord, path: string): stri
 
 const datalinkMcpHeaders = (
   resource: ConfigResourceRecord,
-  context: Required<ConfigApiContext>
+  context: Required<ConfigApiContext>,
+  useSavedToken = false
 ): Record<string, string> | undefined => {
   const secret = resource.secret_ref
     ? context.metadataStore.secrets.get({
@@ -967,7 +1103,7 @@ const datalinkMcpHeaders = (
     : {};
   const configured = recordStringMapValue(resource.payload.headers) ?? recordStringMapValue(secret.headers);
   const token = stringValue(secret.token) ?? stringValue(secret.apiKey);
-  if ((stringValue(resource.payload.authType) ?? "none") === "bearer" && token) {
+  if (token && (useSavedToken || stringValue(resource.payload.authType) === "bearer")) {
     return { ...configured, Authorization: `Bearer ${token}` };
   }
   return configured;
@@ -3185,7 +3321,9 @@ const previewCsv = (preview: unknown): string | undefined => {
   }
   const escape = (value: unknown): string => {
     const text = value === null || value === undefined ? "" : String(value);
-    return /[",\n\r]/u.test(text) ? `"${text.replace(/"/gu, '""')}"` : text;
+    const safe = /^[\t\r\n]/u.test(text) || (/^\s*[=+@-]/u.test(text) && !/^[+-]?\d+(?:\.\d+)?$/u.test(text))
+      ? "'" + text : text;
+    return escapeCsvCell(safe);
   };
   const lines = [columns.map(escape).join(",")];
   preview.rows.forEach((row) => {
@@ -3229,14 +3367,16 @@ const sheetDataFromFileContent = (artifactName: string, file: { body: Buffer; mi
 const sheetDataFromPreview = (preview: unknown): SheetData => {
   if (isRecord(preview) && Array.isArray(preview.columns) && Array.isArray(preview.rows)) {
     const columns = preview.columns.map((column) => String(column));
+    const cell = (value: unknown) => preview.xlsx_preserve_text === true && typeof value === "string"
+      ? value : spreadsheetCellValue(value);
     const rows = preview.rows.map((row) => {
       if (Array.isArray(row)) {
-        return row.map(spreadsheetCellValue);
+        return row.map(cell);
       }
       if (isRecord(row)) {
-        return columns.map((column) => spreadsheetCellValue(row[column]));
+        return columns.map((column) => cell(row[column]));
       }
-      return [spreadsheetCellValue(row)];
+      return [cell(row)];
     });
     return [columns, ...rows];
   }
@@ -3601,13 +3741,13 @@ const knowledgeDocumentDto = (document: {
   status: document.status
 });
 
-const readJsonBody = async (request: IncomingMessage): Promise<Record<string, unknown>> => {
+const readJsonBody = async (request: IncomingMessage, maxBytes = MAX_JSON_BODY_BYTES): Promise<Record<string, unknown>> => {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of request) {
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     size += buffer.length;
-    if (size > MAX_JSON_BODY_BYTES) {
+    if (size > maxBytes) {
       throw new Error("REQUEST_BODY_TOO_LARGE");
     }
     chunks.push(buffer);
@@ -3781,6 +3921,16 @@ const handleSkillSelectionPreview = async (
 
 const errorResponse = (error: unknown): ConfigApiResponse => {
   const message = messageOf(error);
+  if (message.startsWith("SNAPSHOT_INPUT:")) {
+    return fail(422, "BAD_REQUEST", message.slice("SNAPSHOT_INPUT:".length));
+  }
+  const attributionError = /^LOCAL_ATTRIBUTION_INPUT:(\d+):([\s\S]*)$/u.exec(message);
+  if (attributionError) {
+    const [, status, detail = "请检查归因参数"] = attributionError;
+    if (status === "404") return fail(404, "RESOURCE_NOT_FOUND", detail);
+    if (status === "409") return fail(409, "REVISION_CONFLICT", detail);
+    return fail(422, "BAD_REQUEST", detail);
+  }
   if (message.startsWith("REVISION_CONFLICT")) {
     return fail(409, "REVISION_CONFLICT", message);
   }
@@ -4045,6 +4195,16 @@ const listMcpTools = async (
   resource: ConfigResourceRecord,
   context: Required<ConfigApiContext>
 ): Promise<Array<Record<string, unknown>>> => {
+  return withMcpClient(resource, datalinkMcpHeaders(resource, context, true), async client => {
+    const result = await client.listTools();
+    const allowlist = mcpToolAllowlistValue(resource.payload.toolAllowlist);
+    return result.tools.filter(tool => matchesMcpToolAllowlist(resource.id, tool.name, allowlist))
+      .map(tool => ({ name: tool.name, description: tool.description ?? "", inputSchema: tool.inputSchema }));
+  });
+};
+
+const withMcpClient = async <T>(resource: ConfigResourceRecord, headers: Record<string, string> | undefined,
+  operation: (client: Client) => Promise<T>): Promise<T> => {
   const transport = stringValue(resource.payload.transport) ?? "streamable-http";
   const urlOrCommand = stringValue(resource.payload.serverUrl)
     ?? stringValue(resource.payload.url)
@@ -4052,15 +4212,6 @@ const listMcpTools = async (
   if (!urlOrCommand || (transport !== "streamable-http" && transport !== "sse" && transport !== "stdio")) {
     throw new Error("MCP_SERVER_CONFIG_INVALID");
   }
-  const secret = resource.secret_ref
-    ? context.metadataStore.secrets.get({
-        ref: resource.secret_ref,
-        workspace_id: context.workspaceId,
-        user_id: context.userId
-      })
-    : {};
-  const token = stringValue(secret.token) ?? stringValue(secret.apiKey);
-  const headers = token ? { Authorization: `Bearer ${token}` } : undefined;
   const requestOptions = headers ? { requestInit: { headers } } : undefined;
   const client = new Client({ name: "datafoundry-config", version: "0.2.0" });
   try {
@@ -4072,16 +4223,8 @@ const listMcpTools = async (
       : transport === "sse"
         ? new SSEClientTransport(new URL(urlOrCommand), requestOptions)
         : new StreamableHTTPClientTransport(new URL(urlOrCommand), requestOptions);
-    await client.connect(clientTransport as unknown as Transport);
-    const result = await client.listTools();
-    const allowlist = mcpToolAllowlistValue(resource.payload.toolAllowlist);
-    return result.tools
-      .filter((tool) => matchesMcpToolAllowlist(resource.id, tool.name, allowlist))
-      .map((tool) => ({
-        name: tool.name,
-        description: tool.description ?? "",
-        inputSchema: tool.inputSchema
-      }));
+    await client.connect(clientTransport as unknown as Transport, { timeout: numberValue(resource.payload.timeoutMs) ?? DEFAULT_DATALINK_API_TIMEOUT_MS });
+    return await operation(client);
   } finally {
     await client.close().catch(() => undefined);
   }

@@ -1,0 +1,219 @@
+name: workspace-connector-validation
+
+services:
+  postgres:
+    image: postgres:17.7-bookworm
+    environment:
+      POSTGRES_DB: connector_check
+      POSTGRES_USER: connector_check
+      POSTGRES_PASSWORD: local-fixture-only
+    ports: ["127.0.0.1:15438:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U connector_check -d connector_check"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  postgres-tls:
+    image: postgres:17.7-bookworm
+    profiles: ["tls"]
+    environment:
+      POSTGRES_DB: connector_check
+      POSTGRES_USER: connector_check
+      POSTGRES_PASSWORD: local-fixture-only
+    ports: ["127.0.0.1:15439:5432"]
+    configs:
+      - source: postgres_tls_fixture
+        target: /docker-entrypoint-initdb.d/10-tls.sh
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U connector_check -d connector_check"]
+      interval: 3s
+      timeout: 4s
+      retries: 30
+  mysql:
+    image: mysql:8.0.44
+    environment:
+      MYSQL_DATABASE: connector_check
+      MYSQL_USER: connector_check
+      MYSQL_PASSWORD: local-fixture-only
+      MYSQL_ROOT_PASSWORD: local-root-fixture-only
+    ports: ["127.0.0.1:13318:3306"]
+    healthcheck:
+      test: ["CMD-SHELL", "mysql -h127.0.0.1 -uconnector_check -plocal-fixture-only -e 'SELECT 1'"]
+      interval: 2s
+      timeout: 3s
+      retries: 40
+  redis:
+    image: redis:7.4-alpine
+    ports: ["127.0.0.1:16388:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+  clickhouse:
+    image: clickhouse/clickhouse-server:25.8
+    profiles: ["extra"]
+    environment:
+      CLICKHOUSE_DB: connector_check
+      CLICKHOUSE_USER: connector_check
+      CLICKHOUSE_PASSWORD: local-fixture-only
+    ports: ["127.0.0.1:18128:8123"]
+    healthcheck:
+      test: ["CMD", "clickhouse-client", "--user", "connector_check", "--password", "local-fixture-only", "--query", "SELECT 1"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  mongo:
+    image: mongo:8.0
+    profiles: ["extra"]
+    ports: ["127.0.0.1:27028:27017"]
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand({ping:1}).ok"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:9.3.0
+    profiles: ["search"]
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: -Xms384m -Xmx384m
+    ports: ["127.0.0.1:19238:9200"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9200/_cluster/health"]
+      interval: 4s
+      timeout: 5s
+      retries: 30
+  opensearch:
+    image: public.ecr.aws/opensearchproject/opensearch:2.19.3
+    profiles: ["search"]
+    environment:
+      discovery.type: single-node
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
+      DISABLE_SECURITY_PLUGIN: "true"
+      OPENSEARCH_JAVA_OPTS: -Xms384m -Xmx384m
+    ports: ["127.0.0.1:19239:9200"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9200/_cluster/health"]
+      interval: 4s
+      timeout: 5s
+      retries: 30
+  trino:
+    image: trinodb/trino:484
+    profiles: ["warehouse"]
+    ports: ["127.0.0.1:18088:8080"]
+    configs:
+      - source: trino_memory_catalog
+        target: /etc/trino/catalog/connector_check.properties
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/v1/info"]
+      interval: 4s
+      timeout: 5s
+      retries: 30
+  mariadb:
+    image: mariadb:11.4
+    profiles: ["warehouse"]
+    environment:
+      MARIADB_DATABASE: connector_check
+      MARIADB_USER: connector_check
+      MARIADB_PASSWORD: local-fixture-only
+      MARIADB_ROOT_PASSWORD: local-root-fixture-only
+    ports: ["127.0.0.1:13319:3306"]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+  doris:
+    image: apache/doris:all-in-one-4.1.3
+    profiles: ["engines"]
+    ports: ["127.0.0.1:19038:9030"]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8030/api/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 36
+  tidb:
+    image: pingcap/tidb:v8.5.4
+    profiles: ["engines"]
+    command: ["--store=unistore", "--path=/tmp/connector-check"]
+    ports: ["127.0.0.1:14008:4000", "127.0.0.1:10088:10080"]
+  presto:
+    image: prestodb/presto:0.293
+    profiles: ["engines"]
+    ports: ["127.0.0.1:18089:8080"]
+    configs:
+      - source: presto_tpch_catalog
+        target: /opt/presto-server/etc/catalog/connector_check.properties
+  spark:
+    image: ${CONNECTOR_SPARK_IMAGE:-fraud/spark:4.1.3}
+    profiles: ["spark"]
+    working_dir: /tmp
+    environment:
+      SPARK_NO_DAEMONIZE: "1"
+      SPARK_LOCAL_IP: 127.0.0.1
+    entrypoint: ["/opt/spark/sbin/start-thriftserver.sh"]
+    command: ["--master", "local[2]", "--driver-memory", "768m", "--conf", "spark.ui.enabled=false", "--conf", "spark.sql.warehouse.dir=/tmp/connector-warehouse", "--hiveconf", "hive.server2.thrift.bind.host=0.0.0.0", "--hiveconf", "hive.server2.authentication=NOSASL"]
+    healthcheck:
+      test: ["CMD", "bash", "-c", "true < /dev/tcp/127.0.0.1/10000"]
+      interval: 5s
+      timeout: 3s
+      retries: 24
+    ports: ["127.0.0.1:11008:10000"]
+  starrocks:
+    image: ${CONNECTOR_STARROCKS_IMAGE:-starrocks/allin1-ubuntu:latest}
+    profiles: ["starrocks"]
+    ports: ["127.0.0.1:19039:9030"]
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    profiles: ["sqlserver"]
+    environment:
+      ACCEPT_EULA: ${CONNECTOR_SQLSERVER_ACCEPT_EULA:-N}
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: 'Local-SqlFixture-2026!'
+    ports: ["127.0.0.1:11433:1433"]
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -C -b -Q 'SELECT 1' -o /dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+  oceanbase:
+    image: oceanbase/oceanbase-ce:latest
+    profiles: ["oceanbase"]
+    environment:
+      MODE: SLIM
+      OB_TENANT_PASSWORD: 'Local-ObFixture-2026!'
+    ports: ["127.0.0.1:12881:2881"]
+  oracle:
+    image: gvenzl/oracle-free:23-slim
+    profiles: ["oracle"]
+    environment:
+      ORACLE_PASSWORD: 'LocalOraFixture2026'
+      APP_USER: CONNECTOR_CHECK
+      APP_USER_PASSWORD: 'LocalOraOwner2026'
+    ports: ["127.0.0.1:11521:1521"]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh"]
+      interval: 10s
+      timeout: 5s
+      retries: 24
+
+configs:
+  trino_memory_catalog:
+    content: |
+      connector.name=memory
+  presto_tpch_catalog:
+    content: |
+      connector.name=tpch
+  postgres_tls_fixture:
+    content: |
+      (
+        set -eu
+        umask 077
+        openssl req -newkey rsa:2048 -nodes -x509 -days 30 -subj '/CN=localhost' \
+          -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1' \
+          -keyout "$$PGDATA/server.key" -out "$$PGDATA/server.crt"
+        sed -i 's/^host[[:space:]]/hostssl /' "$$PGDATA/pg_hba.conf"
+        psql -v ON_ERROR_STOP=1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB" -c 'ALTER SYSTEM SET ssl = on'
+      )

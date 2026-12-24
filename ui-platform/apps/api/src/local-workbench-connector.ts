@@ -17,7 +17,8 @@ async function call(path: string, body?: Record<string, unknown>) {
   try {
     const response = await fetch(backend + path, {
       method: body === undefined ? "GET" : "POST",
-      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json",
+        ...(process.env.LOCAL_WORKBENCH_OWNER ? { "X-Workspace-Owner": process.env.LOCAL_WORKBENCH_OWNER } : {}) },
       body: body === undefined ? null : JSON.stringify(body),
       signal: AbortSignal.timeout(60_000),
     });

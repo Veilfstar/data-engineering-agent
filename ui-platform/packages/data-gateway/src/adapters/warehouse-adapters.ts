@@ -251,10 +251,6 @@ const snowflakeDestroy = async (connection: SnowflakeModule.Connection): Promise
   });
 
 const applyStandardLimit = (sql: string, limit: number): string => {
-  if (/\bLIMIT\s+\d+\b/iu.test(sql)) {
-    return sql;
-  }
-
   return `SELECT * FROM (${sql}) AS readonly_query LIMIT ${limit}`;
 };
 

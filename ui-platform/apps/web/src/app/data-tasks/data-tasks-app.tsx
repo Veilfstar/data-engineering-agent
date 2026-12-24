@@ -194,6 +194,7 @@ import {
   takeNextQueuedChatPrompt,
   type QueuedChatPrompt,
 } from "./components/chat/queued-chat-runs";
+import { SharedFollowups } from "./components/chat/shared-followups";
 import {
   SessionBusyPrompt,
   SessionRemoteBusyBanner,
@@ -881,7 +882,41 @@ function StableDataTaskChatInput({
       onSendQueuedPromptNow={handleSendQueuedPromptNow}
       submitError={submitError ?? bindings.liveRunErrorMessage}
       showDisclaimer={false}
-      sessionLockSlot={sessionLockSlot}
+      sessionLockSlot={<>
+        {sessionLockSlot}
+        {bindings.activeThreadId && <SharedFollowups key={bindings.activeThreadId}
+          sessionId={bindings.activeThreadId} draft={draftText} takeDraft={handleInputChange}
+          blocked={!agent || showStopControl || Boolean(remoteActiveRun)}
+          capture={() => {
+            if (attachmentsApi.attachments.some(attachment => !attachment.source)) {
+              throw new Error("Wait for attachments to finish uploading.");
+            }
+            const selected = attachmentsApi.attachments;
+            const attachments = buildMessageContent(draftText, selected).slice(1);
+            if (attachments.length !== selected.length) throw new Error("Some attachments cannot be sent.");
+            return { payload: { attachments, forwardedProps: bindings.getRunForwardedProps() }, clear: () => {
+              selected.forEach(attachment => attachmentsApi.removeAttachment(attachment.id));
+              clearPerRunSelections();
+            } };
+          }}
+          execute={async (text, payload) => {
+            if (!agent || agent.isRunning || agent.threadId !== bindings.activeThreadId) throw new Error("Session unavailable.");
+            bindings.onUserMessageSubmitted(text);
+            agent.setState(buildAgentRunStatePatch(payload.forwardedProps, agent.state));
+            agent.addMessage({ id: createClientId("msg"), role: "user", content: [
+              { type: "text", text }, ...payload.attachments,
+            ] });
+            let failed = false;
+            const subscription = agent.subscribe({
+              onRunErrorEvent: () => { failed = true; },
+              onRunFailed: () => { failed = true; },
+            });
+            try {
+              await copilotkit.runAgent({ agent, forwardedProps: payload.forwardedProps });
+              if (failed) throw new Error("Shared follow-up run failed.");
+            } finally { subscription.unsubscribe(); }
+          }} />}
+      </>}
     />
   );
 }
@@ -1345,6 +1380,8 @@ function DataTaskWorkspace({
         setSessions((current) => {
           const merged = mergeServerChatSessions(current, response.sessions);
           setActiveSessionId((active) => {
+            const requested = new URLSearchParams(window.location.search).get("session");
+            if (requested && response.sessions.some((session) => session.id === requested)) return requested;
             if (active && merged.some((session) => session.id === active)) return active;
             return merged[0]?.id ?? active;
           });
@@ -5103,7 +5140,7 @@ function SessionPaneContent({
       </div>
 
       <div className="border-b border-border px-2.5 py-2">
-        <a href="/data-operations" className="mb-2 block rounded-lg border border-border px-3 py-2 text-sm font-semibold hover:bg-surface-subtle">
+        <a href={activeSessionId ? `/data-operations?session=${encodeURIComponent(activeSessionId)}` : "/data-operations"} className="mb-2 block rounded-lg border border-border px-3 py-2 text-sm font-semibold hover:bg-surface-subtle">
           {t("sidebar.dataOperations")}
         </a>
         <button

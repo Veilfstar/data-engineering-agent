@@ -17,6 +17,7 @@ import type {
 } from "../../../lib/config-api";
 import { configApi } from "../../../lib/config-api";
 import { btnSecondaryClass, panelTitleClass, sectionLabelClass } from "../ui-tokens";
+import localSemanticConnection from "../../../../../../config/semantic-connection.local.json";
 
 type DataLinkPanelProps = {
   onBack: () => void;
@@ -122,6 +123,11 @@ export function DataLinkPanel({ onBack, onOpenMcpSettings }: DataLinkPanelProps)
   const [schemaName, setSchemaName] = useState("");
   const [actionResult, setActionResult] = useState("");
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [localConnectionAvailable, setLocalConnectionAvailable] = useState(false);
+
+  useEffect(() => {
+    setLocalConnectionAvailable(["127.0.0.1", "localhost", "[::1]"].includes(window.location.hostname));
+  }, []);
 
   const selectedServer = servers.find((server) => server.id === serverId) ?? null;
   const indexes = useMemo(() => buildGraphIndexes(graph), [graph]);
@@ -182,6 +188,19 @@ export function DataLinkPanel({ onBack, onOpenMcpSettings }: DataLinkPanelProps)
       setLoadingServers(false);
     }
   }, [t]);
+
+  const connectLocalGraph = async () => {
+    setBusyAction("connect-local");
+    setError(null);
+    try {
+      await configApi.createMcpServer(localSemanticConnection);
+      await loadServers();
+    } catch {
+      setError(t("dataLink.localConnectFailed"));
+    } finally {
+      setBusyAction(null);
+    }
+  };
 
   const loadGraph = useCallback(async (targetServerId: string) => {
     if (!targetServerId) {
@@ -305,7 +324,9 @@ export function DataLinkPanel({ onBack, onOpenMcpSettings }: DataLinkPanelProps)
               />
 
               {servers.length === 0 ? (
-                <EmptyGraphState onOpenMcpSettings={onOpenMcpSettings} />
+                <EmptyGraphState onOpenMcpSettings={onOpenMcpSettings}
+                  onConnectLocal={localConnectionAvailable ? connectLocalGraph : undefined}
+                  connecting={busyAction === "connect-local"} />
               ) : (
                 <>
                   <StatsStrip graphStats={graphStats} visibleGraph={visibleGraph.data} />
@@ -886,7 +907,11 @@ function LoadingServersState() {
   );
 }
 
-function EmptyGraphState({ onOpenMcpSettings }: { onOpenMcpSettings: () => void }) {
+function EmptyGraphState({ onOpenMcpSettings, onConnectLocal, connecting }: {
+  onOpenMcpSettings: () => void;
+  onConnectLocal?: (() => Promise<void>) | undefined;
+  connecting: boolean;
+}) {
   const t = useT();
   return (
     <section className="rounded-lg border border-dashed border-slate-300 bg-slate-50 px-5 py-8 text-center">
@@ -894,6 +919,10 @@ function EmptyGraphState({ onOpenMcpSettings }: { onOpenMcpSettings: () => void 
       <button type="button" onClick={onOpenMcpSettings} className={`mt-4 ${btnSecondaryClass}`}>
         {t("dataLink.openMcpSettings")}
       </button>
+      {onConnectLocal && <button type="button" disabled={connecting} onClick={() => void onConnectLocal()}
+        className={`ms-2 mt-4 ${btnSecondaryClass}`}>
+        {t("dataLink.connectLocal")}
+      </button>}
     </section>
   );
 }

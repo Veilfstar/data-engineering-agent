@@ -6,25 +6,334 @@ import sys
 import duckdb
 
 from platform_app.harbor_contract import (
-    COHORT_OUTPUT_CHECK, DEFERRED_REVENUE_CHECK, LEDGER_OUTPUT_CHECK, LIFECYCLE_OUTPUT_CHECK, STANDALONE_DUCKDB_SETUP,
+    COHORT_OUTPUT_CHECK, DBT_MISSING_PREREQUISITES, DBT_NULL_CONTRACT_CHECK, DBT_REPAIR_INPUTS,
+    DEFERRED_REVENUE_CHECK, LEDGER_OUTPUT_CHECK,
+    LIFECYCLE_OUTPUT_CHECK, STANDALONE_DUCKDB_SETUP,
     PAYMENT_ANALYTICS_CHECK, PROMOTION_CSV_EXPORT, WAREHOUSE_INVENTORY_CHECK,
-    bind_promotion_source_refs, bind_standalone_source_refs, cohort_output_columns, declared_dbt_nodes, declared_project_files,
+    bind_promotion_source_refs, bind_standalone_source_refs, cohort_output_columns, compact_dbt_diagnostics,
+    apply_null_rules, dbt_delivery_issues, dbt_infrastructure_issue, dbt_target_selection, declared_dbt_nodes,
+    declared_null_rules,
+    declared_project_files, delivered_sql_after_truncation, fill_receivables_payment_count,
+    qualify_ambiguous_order_column, rebind_missing_unnest_alias, relevant_duckdb_relations,
+    repair_public_source_calls, select_snapshot_strategy, restore_preserved_source_filters, harbor_attribution,
+    finding_recheck_outcome, local_validation_outcome, repair_prompt_sections, repair_recheck_decision,
     declares_inventory_sales_reconciliation,
-    missing_dbt_nodes, missing_source_filters, normalize_customer_lifecycle_sources, normalize_new_product_months, preserve_order_population,
+    missing_dbt_nodes, missing_source_filters, normalize_customer_lifecycle_sources, preserve_order_population,
     preserve_zero_sales_stockout, restore_customer_snapshot_source, restore_source_exclusion,
     restore_wishlist_reference, source_filter_contract, standalone_duckdb_profile, standalone_duckdb_sources,
     workforce_model_batches,
 )
 
 
+def test_single_repair_message_keeps_independent_failures_and_excludes_unproven_checks():
+    prompt = repair_prompt_sections([
+        ({"action": "observed"}, "Fix cohort grain", "cohort_id differs\n" * 500),
+        ({"action": "observed"}, "Fix null output", "revenue has 4 violations\n" * 500),
+        ({"action": "evidence_incomplete"}, "Do not infer a fault", "output log unavailable"),
+    ], limit=180)
+    assert len(prompt) <= 180
+    assert "cohort_id differs" in prompt and "revenue has 4 violations" in prompt
+    assert "output log unavailable" not in prompt
+    assert repair_prompt_sections([({"action": "observed"}, "No evidence", "")]) == ""
+
+
+def test_recheck_reports_persistent_issue_without_marking_other_issues_passed():
+    checks = [{"check_id": "cohort.log", "action": "observed"}]
+    assert finding_recheck_outcome(checks[0], checks, "local_checks_failed") == "local_checks_failed"
+    assert finding_recheck_outcome({"check_id": "other.log"}, checks, "local_checks_failed") == "not_seen_on_recheck"
+
+
+def test_repair_recheck_uses_saved_project_inputs_even_after_cli_failure(tmp_path):
+    def fingerprint():
+        return subprocess.check_output([sys.executable, "-c", DBT_REPAIR_INPUTS, str(tmp_path)],
+                                       text=True).strip()
+    model = tmp_path / "input.sql"
+    model.write_text("select not_a_column", encoding="utf-8")
+    baseline = fingerprint()
+    (tmp_path / "logs").mkdir()
+    (tmp_path / "logs" / "dbt.log").write_text("CLI completed", encoding="utf-8")
+    assert repair_recheck_decision(baseline, fingerprint(), 0) == "no_project_changes"
+    (tmp_path / "custom_models").mkdir()
+    (tmp_path / "custom_models" / "upstream.sql").write_text("select 1 as id", encoding="utf-8")
+    assert repair_recheck_decision(baseline, fingerprint(), 1) == "recheck"
+    assert repair_recheck_decision(None, None, 1) == "not_rechecked"
+    assert repair_recheck_decision(None, None, 0) == "recheck"
+
+
+def test_parse_or_missing_build_cannot_be_reported_as_successful_recheck():
+    assert local_validation_outcome({"dbt_parse_exit_code": 0}, []) == "parse_only"
+    assert local_validation_outcome({"dbt_parse_exit_code": 0}, ["report"]) == "local_checks_incomplete"
+    result = {"dbt_parse_exit_code": 0, "dbt_build_exit_code": 0, "missing_dbt_nodes": []}
+    assert local_validation_outcome(result, ["report"]) == "local_checks_passed"
+    assert local_validation_outcome({**result, "null_contract_check_exit_code": 1}, ["report"]) == "local_checks_incomplete"
+
+
+def test_new_model_gets_its_own_numeric_null_rule_and_preserves_unknown_thresholds():
+    intro = """### Movement (`models/marts/arrival_spread.sql`)
+| Column | Type | Description |
+| spread | DECIMAL | Range in days (NULL if known_days < 3) |
+### Lag (`models/marts/arrival_lag.sql`)
+| Column | Type | Description |
+| spread | INTEGER | Range in days (NULL if known_days = 0) |
+| position | INTEGER | NULL if known_days < 2 or owner = 'unknown' |"""
+    paths = [f"/app/dbt_project/models/marts/{model}.sql" for model in ("arrival_spread", "arrival_lag")]
+    rules = declared_null_rules(intro, paths)
+    assert rules == {
+        "dbt_project/models/marts/arrival_spread.sql": {"spread": ("known_days", "<", "3")},
+        "dbt_project/models/marts/arrival_lag.sql": {"spread": ("known_days", "=", "0")},
+    }
+    sql = "select known_days, value as spread from (values (1, 5), (3, 6), (null, 7)) as v(known_days, value)"
+    fixed, fields = apply_null_rules(sql, rules["dbt_project/models/marts/arrival_spread.sql"])
+    assert fields == ["spread"]
+    with duckdb.connect() as db:
+        assert db.execute(fixed).fetchall() == [(1, None), (3, 6), (None, 7)]
+    assert apply_null_rules(fixed, rules["dbt_project/models/marts/arrival_spread.sql"]) == (fixed, [])
+    assert declared_null_rules("| spread | INTEGER | 当 known_days < 3 时为空 |", paths[:1]) == {
+        "dbt_project/models/marts/arrival_spread.sql": {"spread": ("known_days", "<", "3")},
+    }
+
+
+def test_built_output_contract_counts_proven_violations_and_marks_missing_fields(tmp_path):
+    database = tmp_path / "retail.duckdb"
+    with duckdb.connect(str(database)) as db:
+        db.execute("CREATE TABLE report AS SELECT * FROM (VALUES (1,6),(3,8),(NULL,1)) AS v(days,spread)")
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps({"nodes": {"report": {
+        "resource_type": "model", "database": "retail", "schema": "main",
+        "alias": "report", "original_file_path": "models/report.sql",
+    }}}), encoding="utf-8")
+    model = "/app/dbt_project/models/report.sql"
+    info = subprocess.check_output([sys.executable, "-c", DBT_NULL_CONTRACT_CHECK, str(manifest),
+                                    str(database), "/app/dbt_project", json.dumps({
+                                        model: {"spread": ["or", [["days", "<", "3"], ["days", "=", "3"]]],
+                                                "other": ["days", "<", "3"]},
+                                    })], text=True)
+    assert json.loads(info) == {model: {"violations": {"spread": 2}, "unchecked": ["other"]}}
+
+
+def test_compound_numeric_rule_handles_both_branches_and_unknown_values():
+    path = "/app/dbt_project/models/report.sql"
+    rules = declared_null_rules("| spread | INTEGER | NULL if days < 3 or units = 0 |", [path])
+    sql = ("select days, units, spread from "
+           "(values (1,7,9),(4,0,9),(4,3,9),(NULL,3,9)) as v(days,units,spread)")
+    fixed, fields = apply_null_rules(sql, rules[path.removeprefix("/app/")])
+    assert fields == ["spread"]
+    with duckdb.connect() as db:
+        assert db.execute(fixed).fetchall() == [(1, 7, None), (4, 0, None), (4, 3, 9), (None, 3, 9)]
+
+
+def test_source_catalog_repairs_only_unique_live_names():
+    sql = """select * from {{ ref('stg_logistics__arrivals') }}
+    join {{ source('logistics','depots') }} using (site_id)
+    join {{ ref('stg_logistics__routes') }} using (route_id)
+    {# {{ ref('stg_logistics__arrivals') }} #}"""
+    fixed, bindings = repair_public_source_calls(
+        sql, [("logistics", "ARRIVALS"), ("logistics", "DEPOTS"), ("logistics", "ROUTES")],
+        {"stg_logistics__routes"},
+    )
+    assert bindings == [{"reference": "stg_logistics__arrivals", "source": "logistics.ARRIVALS"},
+                        {"reference": "logistics.depots", "source": "logistics.DEPOTS"}]
+    assert "{{ ref('stg_logistics__routes') }}" in fixed
+    assert "{# {{ ref('stg_logistics__arrivals') }} #}" in fixed
+    uncertain = "select * from {{ ref('stg_logistics__arrivals') }}"
+    assert repair_public_source_calls(uncertain, [("logistics", "ARRIVALS"), ("logistics", "Arrivals")], set()) == (
+        uncertain, [],
+    )
+
+
+def test_snapshot_uses_verified_source_without_inventing_a_timestamp():
+    sql = """{% snapshot vendor_history %}
+    {{ config(unique_key='vendor_key', strategy='timestamp', updated_at='changed_at', target_schema='snapshots') }}
+    select * from {{ ref('stg_vendors') }}
+    {% endsnapshot %}"""
+    columns = [("vendor_key", "BIGINT"), ("status", "VARCHAR")]
+    fixed = select_snapshot_strategy("Record every vendor change.", sql, "stg_vendors", columns)
+    assert "strategy='check', check_cols='all'" in fixed and "updated_at=" not in fixed
+    assert select_snapshot_strategy("Must use the timestamp strategy.", sql, "stg_vendors", columns) == sql
+    assert select_snapshot_strategy("", sql, "stg_vendors", columns + [("changed_at", "TIMESTAMP")]) == sql
+    assert select_snapshot_strategy("", sql, "unverified_other_model", columns) == sql
+
+
+def test_explicit_filter_preservation_is_model_independent():
+    sql = ("with q as (select * from {{ ref('stg_shipments') }}\nwhere shipment_id is not null\n)\nselect * from q")
+    expected = {"stg_shipments": ["status <> 'VOID'"]}
+    fixed = restore_preserved_source_filters("Preserve all original source filters.", sql, expected)
+    assert "AND status <> 'VOID'" in fixed
+    assert restore_preserved_source_filters("Use the new inclusion rules.", sql, expected) == sql
+    uncertain = sql.replace("shipment_id is not null", "shipment_id is not null or status = 'VOID'")
+    assert restore_preserved_source_filters("Preserve all original source filters.", uncertain, expected) == uncertain
+
+
+def test_attribution_distinguishes_evidence_and_score_outcome():
+    metadata = {
+        "validation_findings": [{"category": "COLUMN_BINDING", "phase": "build", "action": "model_continuation",
+                                 "evidence": "initial-dbt-build.log"}],
+        "local_contract_repairs": {"models/example.sql": {"null_fields": ["spread"], "snapshot_strategy_changed": False}},
+    }
+    assert [item["category"] for item in harbor_attribution(metadata, False)] == [
+        "COLUMN_BINDING", "EXPLICIT_NULL_RULE", "OFFICIAL_CHECKS_NOT_PASSED",
+    ]
+    assert not any(item["phase"] == "verification" for item in harbor_attribution(metadata, None))
+
+
+def test_only_missing_buildable_prerequisites_are_selected(tmp_path):
+    database = tmp_path / "retail.duckdb"
+    with duckdb.connect(str(database)) as db:
+        db.execute("CREATE TABLE existing AS SELECT 1 AS id")
+
+    def node(name, dependencies=(), materialized="table", kind="model"):
+        return {"name": name, "resource_type": kind, "database": "retail", "schema": "main", "alias": name,
+                "fqn": ["project", name], "config": {"materialized": materialized},
+                "depends_on": {"nodes": list(dependencies)}}
+
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps({"nodes": {
+        "one": node("deliverable", ["existing", "temp", "source.raw"]),
+        "existing": node("existing", ["unused"]),
+        "temp": node("cte_only", ["missing"], materialized="ephemeral"),
+        "missing": node("missing", ["seed"]),
+        "seed": node("seed", kind="seed"),
+        "unused": node("unrelated"),
+    }}), encoding="utf-8")
+    result = subprocess.check_output(
+        [sys.executable, "-c", DBT_MISSING_PREREQUISITES,
+         str(manifest), str(database), '["fqn:project.deliverable"]', "4"],
+        text=True,
+    )
+    assert json.loads(result) == {
+        "selectors": ["fqn:project.missing", "fqn:project.seed"], "missing_count": 2, "limit_exceeded": False,
+    }
+
+
+def test_unnest_binding_repair_requires_one_explicit_column_in_the_same_scope():
+    sql = "with periods as (select missing.month from unnest(range(3)) as t(month)) select * from periods"
+    error = 'Binder Error: Referenced table "missing" not found!'
+    amended = rebind_missing_unnest_alias(sql, error)
+    assert amended == sql.replace("missing.month", "t.month")
+    with duckdb.connect() as db:
+        assert db.execute(amended).fetchall() == [(0,), (1,), (2,)]
+    assert rebind_missing_unnest_alias(sql, error.replace("missing", "elsewhere")) == sql
+    ambiguous = sql.replace("as t(month)", "as t(month) cross join unnest(range(3)) as u(month)")
+    assert rebind_missing_unnest_alias(ambiguous, error) == ambiguous
+    unproven = sql.replace("as t(month)", "as t(other_column)")
+    assert rebind_missing_unnest_alias(unproven, error) == unproven
+
+
+def test_distinct_count_repair_preserves_left_rows_and_unrelated_nullable_columns():
+    instruction = """One row per invoice_id (do not drop invoices with no payments/credits).
+| payment_count | Count of distinct payment_id from filtered applications |"""
+    sql = """with invoices as (select * from (values (1),(2)) as i(id)),
+    payments as (select * from (values (1, 7, date '2026-01-01')) as p(inv, payment_id, paid_at)),
+    counts as (select inv, count(distinct payment_id) as payment_count, max(paid_at) as paid_at
+      from payments group by inv),
+    projected as (select i.id, a.payment_count, a.paid_at from invoices i left join counts a on a.inv=i.id)
+    select id, payment_count, paid_at from projected order by id"""
+    fixed = fill_receivables_payment_count(instruction, sql)
+    assert fixed == sql.replace("select id, payment_count,", "select id, coalesce(payment_count, 0) as payment_count,")
+    with duckdb.connect() as db:
+        assert db.execute(sql).fetchall()[1] == (2, None, None)
+        assert db.execute(fixed).fetchall()[1] == (2, 0, None)
+    assert fill_receivables_payment_count("Payment count is derived elsewhere", sql) == sql
+    for unproven in (sql.replace("count(distinct payment_id)", "count(*)"), sql.replace("left join", "inner join")):
+        assert fill_receivables_payment_count(instruction, unproven) == unproven
+
+
+def test_dbt_runner_failure_is_distinguished_from_sql_binding_failure():
+    assert dbt_infrastructure_issue('IO Error: Could not set lock on file "retail.duckdb"') == "DBT_DATABASE_LOCKED"
+    assert dbt_infrastructure_issue("hub.getdbt.com: certificate verify failed") == "DBT_PACKAGE_NETWORK_ERROR"
+    assert dbt_infrastructure_issue("Binder Error: Referenced column payment_count not found") is None
+
+
+def test_binder_repair_preserves_jinja_and_qualifies_only_the_proven_order_field():
+    sql = """{{ config(materialized='table') }}
+with x as (
+  select {% if target.type == 'snowflake' %} TO_VARCHAR(cohort_month)
+         {% else %} strftime(cohort_month, '%Y-%m') {% endif %} as cohort_month
+  from {{ ref('upstream') }}
+)
+select k.cohort_month, cs.amount
+from x k join control cs on cs.cohort_month = k.cohort_month
+order by cohort_month desc, amount asc"""
+    diagnostic = ('Binder Error: Ambiguous reference to column name "cohort_month" '
+                  '(use: "k.cohort_month" or "cs.cohort_month")')
+    repaired = qualify_ambiguous_order_column(sql, diagnostic)
+    assert repaired == sql.replace("order by cohort_month", "order by k.cohort_month")
+    assert qualify_ambiguous_order_column(repaired, diagnostic) == repaired
+    for uncertain in (
+        sql.replace("select k.cohort_month", "select lower(k.cohort_month) as cohort_month"),
+        sql.replace("select k.cohort_month", "select *, k.cohort_month"),
+        sql.replace("select k.cohort_month", "select k.cohort_month, cs.cohort_month"),
+        sql.replace("target.type == 'snowflake'", "var('keep_original')"),
+    ):
+        assert qualify_ambiguous_order_column(uncertain, diagnostic) == uncertain
+
+
+def test_truncated_response_can_use_local_build_when_all_deliverables_were_saved():
+    targets = ["/app/dbt_project/models/one.sql", "/app/dbt_project/models/two.sql"]
+    original = {"dbt_project/models/one.sql": {"exists": True, "sha256": "starter"}}
+    complete = {**original, "dbt_project/models/two.sql": {"exists": True, "sha256": "saved"}}
+    assert delivered_sql_after_truncation(targets, original, complete)
+    assert not delivered_sql_after_truncation(targets, complete, complete)
+    assert not delivered_sql_after_truncation(targets, original, original)
+    assert not delivered_sql_after_truncation([], {}, {})
+
+
+def test_public_catalog_context_prefers_exact_relations_and_uses_a_fixed_limit():
+    relations = [("raw_order", "payments"), ("raw_order", "orders"), ("raw_wms", "warehouses"),
+                 ("raw_legacy", "accounting"), ("raw_archive", "payments")]
+    assert relevant_duckdb_relations(
+        'Use "RAW_ORDER"."ORDERS" and payments for the reconciliation.', relations, limit=2,
+    ) == [("raw_order", "orders"), ("raw_archive", "payments")]
+    assert relevant_duckdb_relations("Read RAW_WMS for inventory", relations) == [("raw_wms", "warehouses")]
+    assert relevant_duckdb_relations("Compute the cohort metric", relations) == []
+
+
+def test_dbt_alias_is_built_by_its_unique_manifest_selector():
+    manifest = {"nodes": {
+        "model.warehouse.internal": {
+            "resource_type": "model", "name": "internal", "alias": "public_report",
+            "fqn": ["warehouse", "analytics", "internal"],
+        },
+        "model.warehouse.other": {"resource_type": "model", "name": "other", "alias": "shared"},
+        "model.warehouse.third": {"resource_type": "model", "name": "third", "alias": "shared"},
+    }}
+    assert dbt_target_selection(["public_report", "shared", "missing"], manifest) == {
+        "public_report": "fqn:warehouse.analytics.internal",
+    }
+
+
+def test_generic_dbt_repair_only_requests_missing_deliverables():
+    assert dbt_delivery_issues(
+        ["/app/dbt_project/models/new_model.sql", "/app/dbt_project/models/saved.sql",
+         "/app/dbt_project/profiles.yml"],
+        {"dbt_project/models/saved.sql": {"exists": True}},
+        ["new_model"],
+    ) == {"missing_files": ["dbt_project/models/new_model.sql"], "missing_nodes": ["new_model"]}
+
+
+def test_compact_dbt_diagnostics_keeps_error_and_bounds_prompt():
+    output = "\n".join([
+        "12:01:00 \x1b[31mDatabase Error in model daily_orders\x1b[0m",
+        "12:01:01 Binder Error: Referenced column not found",
+        "12:01:02 Binder Error: Referenced column not found",
+        *[f"Information line {number}" for number in range(250)],
+    ])
+    result = compact_dbt_diagnostics(output, limit=600)
+    assert len(result) <= 600
+    assert result.count("Binder Error: Referenced column not found") == 1
+    assert "Database Error in model daily_orders" in result
+    assert "\x1b" not in result
+
+
 def test_product_month_endpoints_follow_public_null_contract():
     query = "select\n  months_active,\n  first_month_units,\n  last_month_units,\n  month_velocity_change,\n  monthly_trend\nfrom calculated"
     task = instruction("dbt-product-sales-velocity")
-    repaired = normalize_new_product_months(task, query)
-    assert "case when months_active >= 2 then first_month_units end as first_month_units," in repaired
-    assert "case when months_active >= 2 then last_month_units end as last_month_units," in repaired
-    assert normalize_new_product_months(task, repaired) == repaired
-    assert normalize_new_product_months("Other task", query) == query
+    rules = declared_null_rules(task, declared_project_files(task))
+    chosen = rules["dbt_models_duckdb/models/marts/product_sales_velocity.sql"]
+    repaired, fields = apply_null_rules(query, chosen)
+    assert "case when months_active < 2 then null else first_month_units end as first_month_units," in repaired
+    assert fields == ["first_month_units", "last_month_units", "month_velocity_change"]
+    assert apply_null_rules(repaired, chosen) == (repaired, [])
 
 
 TASKS = Path(__file__).resolve().parents[1] / "vendor/data-eng-bench/tasks"
@@ -455,8 +764,6 @@ def test_paid_stop(tmp_path, monkeypatch):
     import json
     import sys
     from types import SimpleNamespace
-    from uuid import uuid4
-
     from evaluation import run_deepseek
 
     plan = tmp_path / "evaluation/plan.yaml"
@@ -464,15 +771,11 @@ def test_paid_stop(tmp_path, monkeypatch):
     plan.write_text("primary_suite: {}\n", encoding="utf-8")
     runtime = tmp_path / "workspaces/workbench-runtime"
     runtime.mkdir(parents=True)
-    result = tmp_path / "workspaces/evaluations" / uuid4().hex
-    result.mkdir(parents=True)
-    (result / "run.json").write_text("{}", encoding="utf-8")
     monkeypatch.setattr(run_deepseek, "ROOT", tmp_path)
     monkeypatch.setattr(run_deepseek, "primary_suite",
                         lambda: {"tasks": ["first", "next"], "groups": ["full_platform"], "rounds": 1})
     monkeypatch.setattr(run_deepseek, "acceptance_snapshot", lambda: (plan, "accepted"))
     monkeypatch.setattr(run_deepseek, "harness_sha256", lambda _: "current")
-    monkeypatch.setattr(run_deepseek, "uuid4", lambda: SimpleNamespace(hex="sample"))
     monkeypatch.setattr(run_deepseek, "summarize", lambda rows, _: {
         "cases": [{"passed": False if row["result_ids"] else None} for row in rows],
     })
@@ -481,7 +784,15 @@ def test_paid_stop(tmp_path, monkeypatch):
 
     def run(command, **kwargs):
         calls.append(command)
-        return SimpleNamespace(returncode=0, stdout=str(result), stderr="")
+        result = tmp_path / "workspaces/evaluations" / command[command.index("--run-id") + 1]
+        result.mkdir(parents=True)
+        receipt = {
+            "suite": "harbor", "tasks": [command[command.index("--task") + 1]],
+            "experiment_group": "full_platform", "rounds": 1, "model": "deepseek-flash",
+            "budget": {"provider": "deepseek", "harness_sha256": "current"}, "returncode": 0,
+        }
+        (result / "run.json").write_text(json.dumps(receipt), encoding="utf-8")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
 
     monkeypatch.setattr(run_deepseek.subprocess, "run", run)
     assert run_deepseek.main() == 1
@@ -492,6 +803,44 @@ def test_paid_stop(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "argv", ["run_deepseek", "--fresh", "--finish-batch"])
     assert run_deepseek.main() == 1
     assert len(calls) == 2 and "first" in calls[0] and "next" in calls[1]
+
+
+def test_interrupted_harbor_run_requires_matching_evidence(tmp_path, monkeypatch):
+    from uuid import uuid4
+
+    from evaluation import run_deepseek
+
+    run_id = uuid4()
+    output = tmp_path / run_id.hex
+    output.mkdir()
+    row = {"run_id": run_id.hex, "status": "RUNNING", "result_ids": [],
+           "spec": {"task": "first", "group": "full_platform", "rounds": 1, "model": "deepseek-flash"}}
+    receipt = {
+        "suite": "harbor", "tasks": ["first"], "experiment_group": "full_platform",
+        "rounds": 1, "model": "deepseek-flash", "returncode": 0,
+        "budget": {"provider": "deepseek", "harness_sha256": "current"},
+    }
+    verdict = {"passed": False}
+    monkeypatch.setattr(run_deepseek, "summarize", lambda *_: {"cases": [verdict]})
+    assert run_deepseek.recorded_attempt(row, tmp_path, "current") is None
+    (output / "run.json").write_text(json.dumps(receipt), encoding="utf-8")
+    recovered = run_deepseek.recorded_attempt(row, tmp_path, "current")
+    assert recovered["result_ids"] == [run_id] and recovered["status"] == "COMPLETED"
+    assert row["status"] == "RUNNING"
+    assert run_deepseek.recorded_attempt(row, tmp_path, "other-version") is None
+    verdict["error_category"] = "RUN_EVIDENCE_MISMATCH"
+    assert run_deepseek.recorded_attempt(row, tmp_path, "current") is None
+
+
+def test_harbor_evaluation_disallows_simultaneous_workspace_writers(tmp_path):
+    import pytest
+    from evaluation.run_deepseek import EvaluationBusy, evaluation_lock
+
+    with evaluation_lock(tmp_path):
+        with pytest.raises(EvaluationBusy), evaluation_lock(tmp_path):
+            pytest.fail("A second report writer acquired the lock")
+    with evaluation_lock(tmp_path):
+        assert (tmp_path / "deepseek-harbor.lock").is_file()
 
 
 def test_division_reference_fix_changes_only_the_offline_copy(tmp_path):
@@ -515,25 +864,34 @@ def test_division_reference_fix_changes_only_the_offline_copy(tmp_path):
     assert result["after"] == sha256(copy) != before
 
 
-def test_oracle_timeout_preserves_preflight_evidence(tmp_path, monkeypatch):
+def test_oracle_timeout(tmp_path, monkeypatch):
     import json
     import sys
+    from types import SimpleNamespace
 
     from evaluation import harbor_preflight
 
-    task = "dbt-daily-order-summary"
+    task = "probe"
     plan = tmp_path / "evaluation/plan.yaml"
     plan.parent.mkdir()
     plan.write_text("primary_suite: {}\n", encoding="utf-8")
     monkeypatch.setattr(harbor_preflight, "ROOT", tmp_path)
+    monkeypatch.setattr(harbor_preflight, "uuid4", lambda: SimpleNamespace(hex="run"))
     monkeypatch.setattr(harbor_preflight, "primary_suite", lambda: {"tasks": [task]})
     monkeypatch.setattr(harbor_preflight, "harbor_base_image", lambda: "pinned-base")
-    monkeypatch.setattr(harbor_preflight, "prepare_harbor_task",
-                        lambda source, output, **_: output / "task" / source.name)
+    monkeypatch.setattr(harbor_preflight, "verifier_snapshot", lambda task: {"tests/test.sh": "hash"})
+    def prepare(source, output, **_):
+        task_path = output / "task" / source.name
+        compose = task_path / "environment/docker-compose.yaml"
+        compose.parent.mkdir(parents=True)
+        compose.write_text("services:\n  main:\n    network_mode: bridge\n", encoding="utf-8")
+        return task_path
+    monkeypatch.setattr(harbor_preflight, "prepare_harbor_task", prepare)
     monkeypatch.setattr(harbor_preflight.subprocess, "check_output", lambda *args, **kwargs: "pinned-runtime")
     monkeypatch.setattr(sys, "argv", ["harbor_preflight"])
 
     def timeout(command, **options):
+        assert options["env"]["LITELLM_LOCAL_MODEL_COST_MAP"] == "True"
         raise harbor_preflight.subprocess.TimeoutExpired(command, options["timeout"])
 
     monkeypatch.setattr(harbor_preflight.subprocess, "run", timeout)

@@ -75,6 +75,7 @@ process.env.LLM_MODEL = "smoke-model";
 process.env.LLM_BASE_URL = `http://127.0.0.1:${modelProviderAddress.port}`;
 process.env.LLM_API_KEY = "smoke-model-key";
 
+let semanticRequest;
 const mcpServer = createHttpServer(async (request, response) => {
   const server = new McpServer({ name: "config-smoke-mcp", version: "1.0.0" });
   server.registerTool("echo", {
@@ -85,6 +86,17 @@ const mcpServer = createHttpServer(async (request, response) => {
     description: "Hidden tool.",
     inputSchema: { value: z.string() }
   }, async ({ value }) => ({ content: [{ type: "text", text: value }] }));
+  if (request.url === "/semantic-mcp") {
+    server.registerTool("datalink_show", { description: "Show business relations" }, async () => ({
+      content: [{ type: "text", text: JSON.stringify({ nodes: [{ id: "dispatch" }], edges: [] }) }],
+    }));
+    server.registerTool("datalink_explore", { description: "Find a business join path", inputSchema: {
+      query: z.string(), focus: z.string().optional(), max_nodes: z.number().optional(), mask_credential: z.boolean().optional(),
+    } }, async input => {
+      semanticRequest = input;
+      return { content: [{ type: "text", text: "dispatch.route_id → route.id" }] };
+    });
+  }
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
   await server.connect(transport);
   await transport.handleRequest(request, response);
@@ -106,6 +118,10 @@ const datalinkApiServer = createHttpServer(async (request, response) => {
   const text = Buffer.concat(chunks).toString("utf8");
   const body = text ? JSON.parse(text) : undefined;
   datalinkApiRequests.push({ method: request.method, path: request.url, body });
+  if (request.url === "/restricted/explore") {
+    response.writeHead(403).end();
+    return;
+  }
 
   const responseBody = request.method === "GET" && request.url === "/show"
     ? {
@@ -958,6 +974,7 @@ try {
     body: JSON.stringify({ query: "metrics", focus: "schema" })
   });
   assert.equal(datalinkExplore.body.data.result, "metrics table");
+  assert.equal(datalinkApiRequests.at(-1).body.mask_credential, true);
   await requestJson("/api/v1/datalink/datalink/tables", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -983,6 +1000,43 @@ try {
       ["POST", "/rebuild"],
     ],
   );
+  const mcpSemantic = await requestJson("/api/v1/mcp-servers", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id: "datalink-mcp-only", name: "DataLink MCP", transport: "streamable-http",
+      serverUrl: `http://127.0.0.1:${mcpAddress.port}/semantic-mcp`, toolAllowlist: ["datalink_show", "datalink_explore"] }),
+  });
+  assert.equal(mcpSemantic.response.status, 201, JSON.stringify(mcpSemantic.body));
+  const mcpGraph = await requestJson("/api/v1/datalink/datalink-mcp-only/graph");
+  assert.equal(mcpGraph.body.data.graph.nodes[0].id, "dispatch");
+  const mcpPath = await requestJson("/api/v1/datalink/datalink-mcp-only/explore", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ query: "dispatch route", focus: "join_paths", maxNodes: 12 }),
+  });
+  assert.equal(mcpPath.body.data.result, "dispatch.route_id → route.id");
+  assert.deepEqual(semanticRequest, { query: "dispatch route", focus: "join_paths", max_nodes: 12, mask_credential: true });
+
+  for (const [path, expectation] of [["graph-only", 200], ["restricted", 500]]) {
+    const id = `datalink-${path}`;
+    const mixed = await requestJson("/api/v1/mcp-servers", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, name: id, transport: "streamable-http",
+        serverUrl: `http://127.0.0.1:${mcpAddress.port}/semantic-mcp`,
+        apiUrl: `http://127.0.0.1:${datalinkApiAddress.port}/${path}`,
+        toolAllowlist: ["datalink_show", "datalink_explore"] }),
+    });
+    assert.equal(mixed.response.status, 201);
+    semanticRequest = undefined;
+    const explored = await requestJson(`/api/v1/datalink/${id}/explore`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ query: "dispatch route", focus: "join_paths" }),
+    });
+    assert.equal(explored.response.status, expectation, JSON.stringify(explored.body));
+    if (expectation === 200) assert.equal(explored.body.data.result, "dispatch.route_id → route.id");
+    else {
+      assert.equal(explored.body.error.message, "DATALINK_API_FAILED:403");
+      assert.equal(semanticRequest, undefined);
+    }
+  }
 
   const skillForm = new FormData();
   skillForm.set("file", new Blob([
@@ -1110,6 +1164,9 @@ try {
   assert.equal(resolvedModelRun.modelContextProfile?.outputReserve, 4096);
   assert.equal(resolvedModelRun.reasoningModel, true);
   assert.equal(resolvedModelRun.runTimeoutMs, 5000);
+  // A fallback source belongs to this test account; product startup does not seed demo connections.
+  await new LocalDataGateway(metadataStore).registerDataSource({ user_id: userId, id: "dtc-growth-demo",
+    name: "Fallback fixture", type: "sqlite", config: { path: datasourcePath } });
   const skillBoundRun = resolveRunConfig({
     defaultDatasourceId: "dtc-growth-demo",
     metadataStore,

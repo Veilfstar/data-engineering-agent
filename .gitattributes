@@ -1,0 +1,5 @@
+/evaluation/evidence/*.json text eol=crlf
+/evaluation/acceptance.json text eol=crlf
+/evaluation/harbor-sample-fast30-scale.json text eol=crlf
+/evaluation/harbor-first-pass-fast30.json text eol=lf
+/locks/agent-openapi.json text eol=crlf

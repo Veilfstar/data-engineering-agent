@@ -7,6 +7,7 @@ from pathlib import PurePosixPath
 import yaml
 from sqlglot import exp, parse, parse_one
 from sqlglot.errors import SqlglotError
+from sqlglot.lineage import lineage
 
 
 def local_task_sha256(task):
@@ -23,7 +24,8 @@ def local_task_sha256(task):
 
 def harness_sha256(root):
     digest = sha256()
-    for name in ("evaluation/plan.yaml", "locks/retail-source.txt", "locks/upstream-commits.txt",
+    for name in ("evaluation/plan.yaml", "evaluation/run_deepseek.py", "evaluation/run_primary.py",
+                 "locks/retail-source.txt", "locks/upstream-commits.txt",
                  "vendor/data-eng-bench/dataset.toml", "platform_app/experiments.py",
                  "platform_app/harbor_contract.py", "platform_app/harbor_adapter.py", "platform_app/harbor_deepseek.py",
                  "platform_app/evaluation_records.py", "platform_app/measure.py"):
@@ -765,18 +767,729 @@ def preserve_zero_sales_stockout(instruction, sql):
                                       f"{match['indent']}when current_quantity_on_hand = 0 then 0\n", sql)
 
 
+def dbt_delivery_issues(targets, files, missing_nodes):
+    """Report missing SQL deliverables and model identities, independent of task names."""
+    missing_files = [path.removeprefix("/app/") for path in targets if path.endswith(".sql")
+                     and not files.get(path.removeprefix("/app/"), {}).get("exists")]
+    return {"missing_files": missing_files, "missing_nodes": sorted(missing_nodes or [])}
+
+
+def declared_null_rules(instruction, targets):
+    """Read numeric NULL conditions in model-scoped output tables."""
+    models = [path.removeprefix("/app/") for path in targets if "/models/" in path and path.endswith(".sql")]
+    owner = models[0] if len(models) == 1 else None
+    scopes = {}
+    for line in instruction.splitlines():
+        if re.match(r"^#{1,6}\s+", line):
+            paths = re.findall(r"`((?:[a-zA-Z0-9_./-]+/)?models/[a-zA-Z0-9_./-]+\.sql)`", line)
+            if paths:
+                matched = [path for path in models if path == paths[0] or path.endswith("/" + paths[0])]
+                owner = matched[0] if len(matched) == 1 else None
+            elif len(models) != 1:
+                owner = None
+        if not owner or not line.strip().startswith("|"):
+            continue
+        cells = [part.strip().strip("`") for part in line.strip().strip("|").split("|")]
+        field_index = 1 if cells[0].isdigit() else 0
+        if len(cells) <= field_index + 1 or not re.fullmatch(r"[a-z_]\w*", cells[field_index], re.I):
+            continue
+        found = re.search(r"\bnull if\s+([^()]+?)(?:\)|$)", cells[-1], re.I)
+        if not found:
+            found = re.search(r"当\s*([^()（）]+?)\s*时\s*(?:(?:为|置为|返回)\s*NULL|为空)", cells[-1], re.I)
+        if not found:
+            continue
+        parts = re.split(r"\s+(and|or)\s+", found[1].rstrip().removesuffix("."), flags=re.I)
+        connectors = {part.lower() for part in parts[1::2]}
+        atoms = [re.fullmatch(r"\s*`?([a-z_]\w*)`?\s*(<=|>=|<>|!=|<|>|=)\s*(-?\d+(?:\.\d+)?)\s*", part, re.I)
+                 for part in parts[::2]]
+        if len(connectors) <= 1 and len(atoms) <= 4 and all(atoms):
+            rule = tuple(atom.groups() for atom in atoms)
+            encoded = (next(iter(connectors)), rule) if connectors else rule[0]
+            scopes.setdefault(owner, {}).setdefault(cells[field_index].lower(), set()).add(encoded)
+    return {path: {field: next(iter(rules)) for field, rules in fields.items() if len(rules) == 1}
+            for path, fields in scopes.items()}
+
+
+def column_span(column):
+    first = column.args.get("table") or column.this
+    return first.meta.get("start"), column.this.meta.get("end")
+
+
+def apply_null_rules(sql, rules):
+    """Add only explicit guards to uniquely projected direct columns."""
+    root = static_dbt_select(sql)
+    if (root is None or any(item.is_star for item in root.expressions)
+            or any(root.args.get(key) for key in ("group", "having", "distinct", "qualify", "limit", "offset"))):
+        return sql, []
+    by_name = {}
+    for item in root.expressions:
+        by_name.setdefault(item.alias_or_name.casefold(), []).append(item)
+    changes = []
+    for field, rule in rules.items():
+        connector, atoms = rule if len(rule) == 2 else ("and", [rule])
+        targets = by_name.get(field, [])
+        if len(targets) != 1:
+            continue
+        output = targets[0].unalias()
+        if not isinstance(output, exp.Column) or output.db:
+            continue
+        predicates = []
+        for control, operator, threshold in atoms:
+            controls = by_name.get(control.casefold(), [])
+            if field == control.casefold() or len(controls) != 1:
+                break
+            condition = controls[0].unalias()
+            if not isinstance(condition, exp.Column) or condition.db or (root.args.get("joins") and not condition.table):
+                break
+            predicates.append(f"{condition.sql(dialect='duckdb')} {operator} {threshold}")
+        if len(predicates) != len(atoms):
+            continue
+        start, end = column_span(output)
+        if start is None or end is None:
+            continue
+        predicate = f" {connector} ".join(predicates)
+        replacement = f"case when {predicate} then null else {sql[start:end + 1]} end"
+        if not isinstance(targets[0], exp.Alias):
+            replacement += f" as {output.this.sql(dialect='duckdb')}"
+        changes.append((start, end + 1, replacement, field))
+    for start, end, replacement, _ in sorted(changes, reverse=True):
+        sql = sql[:start] + replacement + sql[end:]
+    return sql, sorted(item[3] for item in changes)
+
+
+def delivered_sql_after_truncation(targets, before, after):
+    sql_paths = [path.removeprefix("/app/") for path in targets if path.endswith(".sql")]
+    return bool(sql_paths) and all(after.get(path, {}).get("exists") for path in sql_paths) and any(
+        after[path].get("sha256") and after[path]["sha256"] != before.get(path, {}).get("sha256")
+        for path in sql_paths
+    )
+
+
+def relevant_duckdb_relations(instruction, relations, limit=16):
+    """Prefer relations explicitly named in the public task and cap schema-only matches."""
+    mentioned = set(re.findall(r"[a-z_][a-z0-9_]*", instruction.casefold()))
+    qualified = set(re.findall(
+        r"\b([a-z_]\w*)[\x60\"]?\s*\.\s*[\x60\"]?([a-z_]\w*)\b", instruction.casefold()
+    ))
+    scored = []
+    for schema, table in relations:
+        key = schema.casefold(), table.casefold()
+        score = 3 if key in qualified else 2 if key[1] in mentioned else 1 if key[0] in mentioned else 0
+        if score:
+            scored.append((-score, schema, table))
+    return [(schema, table) for _, schema, table in sorted(scored)[:limit]]
+
+
+def compact_dbt_diagnostics(output, limit=2400):
+    """Keep dbt's error section and remove repeated log lines before a repair call."""
+    output = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", output)
+    lines = [re.sub(r"^\s*\d{2}:\d{2}:\d{2}\s+", "", line).strip() for line in output.splitlines()]
+    unique = list(dict.fromkeys(line for line in lines if line))
+    if len("\n".join(unique)) <= limit:
+        return "\n".join(unique)
+    errors = [line for line in unique if re.search(
+        r"error|exception|does not exist|not found|failed|binder", line, re.IGNORECASE)]
+    if not errors:
+        return "\n".join(unique)[-limit:]
+    budget = limit // 2
+    return "\n".join(errors)[:budget] + "\n" + "\n".join(unique)[-(limit - budget - 1):]
+
+
+def dbt_infrastructure_issue(output):
+    """Recognize runner failures that a SQL edit cannot repair."""
+    log = output.casefold()
+    if "could not set lock on file" in log or "conflicting lock is held" in log:
+        return "DBT_DATABASE_LOCKED"
+    if "can't start new thread" in log or "resource temporarily unavailable" in log and "pthread_create" in log:
+        return "DBT_RUNNER_RESOURCE_LIMIT"
+    if re.search(r"(?m)^.*(?:\bdbt: (?:command )?not found|no space left on device)", log):
+        return "DBT_RUNTIME_UNAVAILABLE"
+    if (re.search(r"hub\.getdbt\.com|codeload\.github\.com", log)
+            and re.search(r"certificate verify failed|temporary failure in name resolution|max retries exceeded", log)):
+        return "DBT_PACKAGE_NETWORK_ERROR"
+    return None
+
+
+def dbt_diagnostic_category(output, phase):
+    if issue := dbt_infrastructure_issue(output):
+        return issue
+    log = output.casefold()
+    if re.search(r"column.*(?:not found|does not exist)|does not have a column|ambiguous reference to column", log):
+        return "COLUMN_BINDING"
+    if re.search(r"depends on a (?:node|source).*not found|referenced table.+not found|table with name.+does not exist", log):
+        return "RELATION_BINDING"
+    if "parser error" in log or "syntax error" in log:
+        return "SQL_SYNTAX"
+    return {"parse": "DBT_PARSE_FAILURE", "build": "DBT_BUILD_FAILURE",
+            "output": "OUTPUT_CONTRACT_MISMATCH"}.get(phase, "UNCLASSIFIED")
+
+
+DBT_REPAIR_INPUTS = """
+import hashlib, os, sys
+from pathlib import Path
+
+project = Path(sys.argv[1]).resolve()
+if not project.is_dir():
+    sys.exit(1)
+files = []
+for directory, folders, names in os.walk(project):
+    folders[:] = [name for name in folders if name not in {'target', 'logs', '.git'}]
+    if any((Path(directory) / name).is_symlink() for name in folders):
+        sys.exit(1)
+    files.extend(Path(directory) / name for name in names)
+digest = hashlib.sha256()
+total = 0
+for path in sorted(files):
+    if path.is_symlink() or not path.resolve().is_relative_to(project):
+        sys.exit(1)
+    if not path.is_file():
+        continue
+    total += path.stat().st_size
+    if total > 32 * 1024 * 1024:
+        sys.exit(1)
+    with path.open('rb') as stream:
+        digest.update(path.relative_to(project).as_posix().encode() + bytes([0]))
+        digest.update(hashlib.file_digest(stream, 'sha256').digest())
+print(digest.hexdigest())
+"""
+
+
+def repair_recheck_decision(before, after, exit_code):
+    """Prefer saved project changes over the CLI exit code when deciding whether to validate."""
+    if before is not None and after is not None:
+        return "no_project_changes" if before == after else "recheck"
+    return "recheck" if exit_code == 0 else "not_rechecked"
+
+
+def repair_prompt_sections(findings, limit=4800):
+    """Give each evidenced, actionable failure room in one continuation prompt."""
+    actionable = [(guidance, details) for finding, guidance, details in findings
+                  if finding["action"] == "observed" and details.strip()]
+    if not actionable:
+        return ""
+    allowance = (limit - 2 * (len(actionable) - 1)) // len(actionable)
+    if allowance < 8:
+        return ""
+    sections = []
+    for guidance, details in actionable:
+        guide = guidance[:allowance // 2]
+        sections.append(guide + "\n" + compact_dbt_diagnostics(details, allowance - len(guide) - 1))
+    return "\n\n".join(sections)
+
+
+def local_validation_outcome(metadata, required_nodes):
+    if metadata.get("dbt_parse_exit_code") != 0:
+        return "local_checks_incomplete"
+    if required_nodes and (metadata.get("dbt_build_exit_code") != 0
+                           or metadata.get("missing_dbt_nodes") != []):
+        return "local_checks_incomplete"
+    if metadata.get("null_contract_check_exit_code") not in (None, 0) or metadata.get("null_contract_incomplete"):
+        return "local_checks_incomplete"
+    if not required_nodes:
+        return "parse_only"
+    return "local_checks_passed"
+
+
+def finding_recheck_outcome(finding, rechecked, overall):
+    if overall != "local_checks_failed":
+        return overall
+    match = next((item for item in rechecked if item.get("check_id") == finding.get("check_id")), None)
+    if match:
+        return "local_checks_failed" if match["action"] == "observed" else "local_checks_incomplete"
+    return "not_seen_on_recheck"
+
+
+def harbor_attribution(metadata, passed):
+    """Summarize observed outcomes without inferring the reason for an official score."""
+    items = list(metadata.get("validation_findings") or [])
+    for path, repair in (metadata.get("local_contract_repairs") or {}).items():
+        for key, category in (("null_fields", "EXPLICIT_NULL_RULE"), ("source_bindings", "DECLARED_SOURCE_BINDING"),
+                              ("snapshot_strategy_changed", "SNAPSHOT_STRATEGY")):
+            if repair.get(key):
+                items.append({"category": category, "phase": "prebuild", "action": "local_edit", "files": [path]})
+    for repairs in metadata.get("local_binding_repairs") or []:
+        items.append({"category": "SQL_BINDING", "phase": "build", "action": "local_edit", "files": sorted(repairs)})
+    if metadata.get("local_receivables_count_repair"):
+        items.append({"category": "DISTINCT_COUNT_NULL", "phase": "prebuild", "action": "local_edit"})
+    if metadata.get("source_filter_repairs"):
+        items.append({"category": "SOURCE_FILTER_DRIFT", "phase": "prebuild", "action": "local_edit",
+                      "files": sorted(metadata["source_filter_repairs"])})
+    if metadata.get("source_filter_regressions"):
+        items.append({"category": "SOURCE_FILTER_DRIFT", "phase": "prebuild", "action": "observed",
+                      "files": sorted(metadata["source_filter_regressions"])})
+    if (missing := metadata.get("dbt_missing_prerequisites", {})).get("missing_count"):
+        items.append({"category": "MISSING_PREREQUISITE", "phase": "build",
+                      "action": "observed" if missing.get("limit_exceeded") else "selected_for_build",
+                      "detail": f"{missing['missing_count']} dependency nodes"})
+    if metadata.get("truncated_output_validate_first"):
+        items.append({"category": "MODEL_OUTPUT_TRUNCATED", "phase": "generation", "action": "validate_saved_files"})
+    elif metadata.get("output_continuation"):
+        continuation = metadata["output_continuation"]
+        missing = continuation.get("missing_delivery", [])
+        items.append({"category": "MISSING_DELIVERABLE" if missing else "MODEL_OUTPUT_TRUNCATED",
+                      "phase": "generation", "action": "model_continuation", "files": missing})
+    if passed is False:
+        items.append({"category": "OFFICIAL_CHECKS_NOT_PASSED", "phase": "verification", "action": "observed"})
+    return items
+
+
+def dbt_target_selection(expected, manifest):
+    """Resolve a public model name or output alias to a unique dbt selector."""
+    nodes = [node for node in manifest.get("nodes", {}).values()
+             if node.get("resource_type") in {"model", "snapshot"}]
+    resolved = {}
+    for target in expected:
+        exact = [node for node in nodes if node.get("name") == target]
+        matches = exact or [node for node in nodes if node.get("alias") == target]
+        if len(matches) == 1:
+            node = matches[0]
+            fqn = node.get("fqn")
+            resolved[target] = "fqn:" + ".".join(fqn) if fqn else node["name"]
+    return resolved
+
+
 def missing_dbt_nodes(expected, manifest):
-    available = set()
-    for node in manifest.get("nodes", {}).values():
-        if node.get("resource_type") in {"model", "snapshot"}:
-            available.update((node.get("name"), node.get("alias")))
-    return sorted(set(expected) - available)
+    return sorted(set(expected) - set(dbt_target_selection(expected, manifest)))
 
 
 def dbt_build_args(project, profiles, targets):
     return ["dbt", "build", "--project-dir", project, "--profiles-dir", profiles,
             "--target-path", "/tmp/data-agent-dbt-build", "--indirect-selection", "empty",
             "--select", *targets]
+
+
+def mask_dbt_duckdb(sql):
+    """Keep character offsets while hiding supported Jinja syntax from the SQL parser."""
+    def blank(text, prefix=""):
+        return prefix + "".join("\n" if char == "\n" else " " for char in text[len(prefix):])
+
+    tokens = re.finditer(r"\{\{.*?\}\}|\{%.*?%\}|\{#.*?#\}", sql, re.DOTALL)
+    pieces = []
+    cursor = 0
+    active = True
+    stack = []
+    for match in tokens:
+        body = sql[cursor:match.start()]
+        pieces.append(body if active else blank(body))
+        tag = match[0]
+        cursor = match.end()
+        if tag.startswith("{%"):
+            command = tag[2:-2].strip()
+            condition = re.fullmatch(r"if\s+target\.type\s*(==|!=)\s*(['\"])(duckdb|snowflake)\2", command)
+            if condition:
+                stack.append((active, False))
+                active = active and ((condition[1] == "==") == (condition[3] == "duckdb"))
+            elif command == "else" and stack and not stack[-1][1]:
+                parent, _ = stack[-1]
+                stack[-1] = (parent, True)
+                active = parent and not active
+            elif command == "endif" and stack:
+                active, _ = stack.pop()
+            else:
+                return None
+            pieces.append(blank(tag))
+        elif not active or tag.startswith("{#"):
+            pieces.append(blank(tag))
+        else:
+            expression = re.fullmatch(r"\{\{\s*(ref|source|config|var|dbt\.datediff)\(.*?\)\s*\}\}", tag, re.DOTALL)
+            if not expression:
+                return None
+            pieces.append(blank(tag, "" if expression[1] == "config" else "x"))
+    pieces.append(sql[cursor:] if active else blank(sql[cursor:]))
+    masked = "".join(pieces)
+    return masked if not stack and not any(tag in masked for tag in ("{{", "{%", "{#")) else None
+
+
+def static_dbt_select(sql):
+    masked = mask_dbt_duckdb(sql)
+    if masked is None:
+        return None
+    try:
+        statements = parse(masked, read="duckdb")
+    except SqlglotError:
+        return None
+    if len(statements) == 1 and isinstance(statements[0], exp.Select):
+        return statements[0]
+    return None
+
+
+def qualify_ambiguous_order_column(sql, diagnostic):
+    """Qualify an outer ORDER BY field when the projection proves its intended binding."""
+    error = re.search(r'Ambiguous reference to column name "([a-z_]\w*)" \(use: ([^\r\n]+?)\)',
+                      diagnostic, re.IGNORECASE)
+    if not error:
+        return sql
+    name = error[1].casefold()
+    candidates = {value.casefold() for value in re.findall(r'"([a-z_]\w*\.[a-z_]\w*)"', error[2], re.I)}
+    if len(candidates) < 2:
+        return sql
+
+    select = static_dbt_select(sql)
+    if select is None:
+        return sql
+    projected = [expr for expr in select.expressions if expr.alias_or_name.casefold() == name]
+    if len(projected) != 1 or any(expr.is_star for expr in select.expressions):
+        return sql
+    field = projected[0].unalias()
+    if not isinstance(field, exp.Column) or field.db or field.name.casefold() != name:
+        return sql
+    qualifier = field.args.get("table")
+    if not isinstance(qualifier, exp.Identifier) or qualifier.quoted:
+        return sql
+    if f"{field.table}.{field.name}".casefold() not in candidates:
+        return sql
+    order = select.args.get("order")
+    if not order:
+        return sql
+    positions = []
+    for term in order.expressions:
+        column = term.this
+        if isinstance(column, exp.Column) and not column.table and column.name.casefold() == name:
+            start = column.this.meta.get("start")
+            end = column.this.meta.get("end")
+            if start is None or end is None or sql[start:end + 1].casefold() != name:
+                return sql
+            positions.append(start)
+    for start in reversed(positions):
+        sql = sql[:start] + qualifier.name + "." + sql[start:]
+    return sql
+
+
+def rebind_missing_unnest_alias(sql, diagnostic):
+    """Use a declared UNNEST column when its qualifier is missing from the SELECT."""
+    error = re.search(r'Binder Error: Referenced table "([a-z_]\w*)" not found!', diagnostic, re.I)
+    if not error or (root := static_dbt_select(sql)) is None:
+        return sql
+    missing = error[1].casefold()
+    matches = {}
+    for column in root.find_all(exp.Column):
+        if column.table.casefold() != missing or column.db:
+            continue
+        scope = column.find_ancestor(exp.Select)
+        if scope is None or (scope is not root and not isinstance(scope.parent, exp.CTE)):
+            return sql
+        # Restrict edits to the outer projection of a SELECT or CTE, avoiding joins,
+        # correlated subqueries, and aliases used in predicates.
+        if not any(column is projection or any(node is column for node in projection.walk())
+                   for projection in scope.expressions):
+            return sql
+        relations = [scope.args.get("from_").this] if scope.args.get("from_") else []
+        relations.extend(join.this for join in scope.args.get("joins", ()))
+        if any(relation.alias_or_name.casefold() == missing for relation in relations):
+            continue
+        choices = []
+        for relation in relations:
+            alias = relation.args.get("alias")
+            if isinstance(relation, exp.Unnest) and isinstance(alias, exp.TableAlias) and not alias.this.quoted:
+                if column.name.casefold() in {field.name.casefold() for field in alias.columns}:
+                    choices.append(alias.name)
+        binding = column.args["table"]
+        start, end = binding.meta.get("start"), binding.meta.get("end")
+        if (len(choices) != 1 or binding.quoted or start is None or end is None
+                or sql[start:end + 1].casefold() != missing):
+            return sql
+        matches.setdefault(id(scope), []).append((start, end + 1, choices[0]))
+    if len(matches) != 1:
+        return sql
+    for start, end, replacement in sorted(next(iter(matches.values())), reverse=True):
+        sql = sql[:start] + replacement + sql[end:]
+    return sql
+
+
+def fill_receivables_payment_count(instruction, sql):
+    """Preserve invoices with no matches and publish zero for their distinct payment count."""
+    if (not re.search(r"\|\s*payment_count\s*\|\s*Count of distinct payment_id", instruction, re.I)
+            or not re.search(r"do not drop invoices with no payments", instruction, re.I)
+            or (select := static_dbt_select(sql)) is None):
+        return sql
+    projections = [item for item in select.expressions if item.alias_or_name.casefold() == "payment_count"]
+    if len(projections) != 1 or not isinstance(field := projections[0].unalias(), exp.Column):
+        return sql
+    if field.name.casefold() != "payment_count" or field.db:
+        return sql
+    first = field.args.get("table") or field.this
+    start, end = first.meta.get("start"), field.this.meta.get("end")
+    if start is None or end is None:
+        return sql
+    try:
+        node = lineage("payment_count", select, schema={}, dialect="duckdb")
+        via_left_join = False
+        while isinstance(value := node.expression.unalias(), exp.Column):
+            if value.name.casefold() != "payment_count" or len(node.downstream) != 1:
+                return sql
+            if value.table and any(
+                join.side == "LEFT" and join.this.alias_or_name.casefold() == value.table.casefold()
+                for join in node.source.args.get("joins", [])
+            ):
+                via_left_join = True
+            node = node.downstream[0]
+    except (SqlglotError, ValueError, TypeError, KeyError):
+        return sql
+    if (not via_left_join or not isinstance(value, exp.Count) or not isinstance(value.this, exp.Distinct)
+            or len(value.this.expressions) != 1 or not isinstance(counted := value.this.expressions[0], exp.Column)
+            or counted.name.casefold() != "payment_id"):
+        return sql
+    replacement = "coalesce(" + sql[start:end + 1] + ", 0)"
+    if not isinstance(projections[0], exp.Alias):
+        replacement += " as payment_count"
+    return sql[:start] + replacement + sql[end + 1:]
+
+
+DBT_BINDING_FAILURES = """
+import json, sys
+from pathlib import Path
+
+target = Path('/tmp/data-agent-dbt-build')
+results = json.loads((target / 'run_results.json').read_text(encoding='utf-8'))
+nodes = json.loads((target / 'manifest.json').read_text(encoding='utf-8'))['nodes']
+allowed = set(json.loads(sys.argv[2]))
+all_errors = len(sys.argv) > 3 and sys.argv[3] == 'all'
+failures = {}
+for result in results['results']:
+    message = result.get('message') or ''
+    if result['status'] != 'error' or (not all_errors and not any(marker in message for marker in (
+        'Ambiguous reference to column name', 'Binder Error: Referenced table',
+    ))):
+        continue
+    node = nodes.get(result['unique_id'], {})
+    path = sys.argv[1] + '/' + node.get('original_file_path', '')
+    if node.get('resource_type') == 'model' and path in allowed:
+        failures[path.removeprefix('/app/')] = message[:3000]
+print(json.dumps(failures))
+"""
+
+
+DBT_MISSING_PREREQUISITES = """
+import json, sys
+from pathlib import Path
+import duckdb
+
+manifest = json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))
+targets = set(json.loads(sys.argv[3]))
+nodes = manifest['nodes']
+
+def selector(node):
+    return 'fqn:' + '.'.join(node['fqn']) if node.get('fqn') else node['name']
+
+def definitions(node):
+    return node.get('depends_on', {}).get('nodes', [])
+
+with duckdb.connect(sys.argv[2], read_only=True, config={'enable_external_access':'false'}) as db:
+    catalog = db.execute('select current_database()').fetchone()[0].casefold()
+    present = {tuple(part.casefold() for part in value) for value in db.execute(
+        'select table_catalog, table_schema, table_name from information_schema.tables'
+    ).fetchall()}
+
+selected = {key for key, node in nodes.items() if node.get('resource_type') in {'model', 'snapshot'}
+            and selector(node) in targets}
+pending = [dependency for key in selected for dependency in definitions(nodes[key])]
+seen = set(selected)
+missing = {}
+while pending:
+    key = pending.pop()
+    if key in seen or key not in nodes:
+        continue
+    seen.add(key)
+    node = nodes[key]
+    if node.get('resource_type') not in {'model', 'snapshot', 'seed'}:
+        continue
+    if (node.get('config') or {}).get('materialized') == 'ephemeral':
+        pending.extend(definitions(node))
+        continue
+    identity = tuple(str(node.get(field) or '').casefold() for field in ('database', 'schema', 'alias'))
+    if identity[0] != catalog or not all(identity) or identity in present:
+        continue
+    missing[key] = selector(node)
+    pending.extend(definitions(node))
+
+limit = int(sys.argv[4])
+print(json.dumps({'selectors': sorted(set(missing.values())) if len(missing) <= limit else [],
+                  'missing_count': len(missing), 'limit_exceeded': len(missing) > limit}))
+"""
+
+
+PUBLIC_DBT_METADATA = """
+import json, sys
+from pathlib import Path
+import duckdb, yaml
+
+project = Path(sys.argv[1])
+snapshot_refs = set(json.loads(sys.argv[3]))
+sources = []
+models = set()
+for directory in ('models', 'snapshots'):
+    for file in (project / directory).rglob('*'):
+        if file.is_symlink() or not file.is_file():
+            continue
+        if file.suffix == '.sql':
+            models.add(file.stem.casefold())
+        if file.suffix not in ('.yml', '.yaml'):
+            continue
+        document = yaml.safe_load(file.read_text(encoding='utf-8')) or {}
+        if not isinstance(document, dict):
+            continue
+        for section in ('models', 'snapshots', 'seeds'):
+            models.update(node['name'].casefold() for node in (document.get(section) or [])
+                          if isinstance(node, dict) and isinstance(node.get('name'), str))
+        for source in document.get('sources') or []:
+            if not isinstance(source, dict) or not isinstance(source.get('name'), str):
+                continue
+            for table in source.get('tables') or []:
+                if isinstance(table, dict) and isinstance(table.get('name'), str):
+                    sources.append((source['name'], table['name'], source.get('schema', source['name']),
+                                    table.get('identifier', table['name'])))
+models.update(file.stem.casefold() for file in (project / 'seeds').rglob('*.csv') if file.is_file())
+with duckdb.connect(sys.argv[2], read_only=True, config={'enable_external_access':'false'}) as db:
+    tables = {(schema.casefold(), name.casefold()) for schema, name in db.execute(
+        'SELECT table_schema,table_name FROM information_schema.tables WHERE table_catalog=current_database()'
+    ).fetchall()}
+    columns = {}
+    for name, column, typ in db.execute(
+        "SELECT table_name,column_name,data_type FROM information_schema.columns "
+        "WHERE table_catalog=current_database() AND lower(table_schema)='main'"
+    ).fetchall():
+        if name.casefold() in snapshot_refs:
+            columns.setdefault(name.casefold(), []).append((column, typ))
+confirmed = [(name, table) for name, table, schema, identifier in sources if
+             isinstance(schema, str) and isinstance(identifier, str)
+             and (schema.casefold(), identifier.casefold()) in tables]
+print(json.dumps({'sources': sorted(set(confirmed)), 'models': sorted(models), 'snapshot_columns': columns}))
+"""
+
+
+DBT_NULL_CONTRACT_CHECK = """
+import json, sys
+from decimal import Decimal
+from pathlib import Path
+import duckdb
+
+manifest = json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))
+rules = json.loads(sys.argv[4])
+models = {}
+for node in manifest['nodes'].values():
+    if node.get('resource_type') == 'model' and isinstance(node.get('original_file_path'), str):
+        models.setdefault(sys.argv[3] + '/' + node['original_file_path'], []).append(node)
+
+def quote(name):
+    return '"' + name.replace('"', '""') + '"'
+
+results = {}
+with duckdb.connect(sys.argv[2], read_only=True, config={'enable_external_access':'false'}) as db:
+    current = db.execute('select current_database()').fetchone()[0]
+    for path, checks in rules.items():
+        matches = models.get(path, [])
+        if len(matches) != 1:
+            continue
+        node = matches[0]
+        if node.get('database') != current or not node.get('schema') or not node.get('alias'):
+            continue
+        columns = {name.casefold(): (name, typ) for name, typ in db.execute(
+            'select column_name,data_type from information_schema.columns '
+            'where table_catalog=? and table_schema=? and table_name=?',
+            [current,node['schema'],node['alias']],
+        ).fetchall()}
+        predicates = []
+        params = []
+        checked = []
+        skipped = []
+        for field, rule in checks.items():
+            connector, atoms = rule if len(rule) == 2 else ('and', [rule])
+            conditions = []
+            bounds = []
+            for controller, operator, threshold in atoms:
+                control = columns.get(controller.casefold())
+                numeric = control and control[1].startswith(('TINYINT','SMALLINT','INTEGER','BIGINT',
+                                                            'HUGEINT','UTINYINT','USMALLINT','UINTEGER',
+                                                            'UBIGINT','DECIMAL','FLOAT','DOUBLE'))
+                if not numeric or operator not in ('<','>','<=','>=','!=','<>','='):
+                    break
+                conditions.append(quote(control[0]) + ' ' + operator + ' ?')
+                bounds.append(Decimal(threshold))
+            if connector not in ('and','or') or len(conditions) != len(atoms) or field.casefold() not in columns:
+                skipped.append(field)
+                continue
+            predicates.append('count(*) filter (where (' + (' ' + connector + ' ').join(conditions) + ') and '
+                              + quote(columns[field.casefold()][0]) + ' is not null)')
+            checked.append(field)
+            params.extend(bounds)
+        relation = '.'.join(quote(part) for part in (current, node['schema'], node['alias']))
+        counts = db.execute('select ' + ', '.join(predicates) + ' from ' + relation, params).fetchone() if checked else ()
+        results[path] = {'violations': dict(zip(checked, counts)), 'unchecked': skipped}
+print(json.dumps(results))
+"""
+
+
+def repair_public_source_calls(sql, sources, model_names):
+    """Restore source spelling or resolve a missing staging ref to one live declared source."""
+    live = {}
+    for namespace, table in sources:
+        if re.fullmatch(r"[a-zA-Z_]\w*", namespace) and re.fullmatch(r"[a-zA-Z_]\w*", table):
+            live.setdefault((namespace.casefold(), table.casefold()), set()).add((namespace, table))
+    known = {name.casefold() for name in model_names}
+    changes = []
+    active = mask_dbt_duckdb(sql) if "{%" in sql else None
+    if "{%" in sql and active is None:
+        return sql, changes
+    # Skip Jinja comments. dbt resolves literal references independently of SQL formatting.
+    pattern = re.compile(r"\{#.*?#\}|\{\{\s*(ref|source)\(\s*(['\"])([a-zA-Z_]\w*)\2"
+                         r"\s*(?:,\s*(['\"])([a-zA-Z_]\w*)\4)?\s*\)\s*\}\}", re.S)
+
+    def rewrite(match):
+        kind, _, name, _, table = match.groups()
+        if active is not None and active[match.start()] != "x":
+            return match[0]
+        if kind == "source" and table:
+            candidates = live.get((name.casefold(), table.casefold()), set())
+            if (name, table) in candidates:
+                return match[0]
+        elif kind == "ref" and not table and name.casefold() not in known:
+            parsed = re.fullmatch(r"stg_([a-z0-9_]+?)__([a-z0-9_]+)", name.casefold())
+            candidates = live.get(parsed.groups(), set()) if parsed else set()
+        else:
+            return match[0]
+        if len(candidates) != 1:
+            return match[0]
+        schema, actual = next(iter(candidates))
+        changes.append({"reference": name if not table else f"{name}.{table}", "source": f"{schema}.{actual}"})
+        return f"{{{{ source('{schema}', '{actual}') }}}}"
+
+    return pattern.sub(rewrite, sql), changes
+
+
+def snapshot_input_ref(sql):
+    refs = re.findall(r"\{\{\s*ref\(\s*['\"]([a-zA-Z_]\w*)['\"]\s*\)\s*\}\}", sql)
+    return refs[0] if len(refs) == 1 else None
+
+
+def select_snapshot_strategy(instruction, sql, verified_ref, columns):
+    """Switch an impossible timestamp strategy for a verified direct snapshot input."""
+    if not verified_ref or snapshot_input_ref(sql) != verified_ref or re.search(
+        r"\b(?:must|required|always)\b[^.\n]*(?:timestamp strategy|strategy\s*=\s*['\"]timestamp)", instruction, re.I
+    ):
+        return sql
+    configs = list(re.finditer(r"\{\{\s*config\((.*?)\)\s*\}\}", sql, re.S))
+    if len(configs) != 1:
+        return sql
+    config = configs[0]
+    settings = config[1]
+    updated = re.search(r"\bupdated_at\s*=\s*(['\"])([a-zA-Z_]\w*)\1", settings)
+    unique = re.search(r"\bunique_key\s*=\s*(['\"])([a-zA-Z_]\w*)\1", settings)
+    strategy = re.search(r"\bstrategy\s*=\s*(['\"])timestamp\1", settings)
+    actual = {name.casefold() for name, _ in columns}
+    if not updated or not unique or not strategy or unique[2].casefold() not in actual or updated[2].casefold() in actual:
+        return sql
+    # An output alias can be a valid timestamp even when no physical input column has that name.
+    body = re.sub(r"\{%\s*(?:end)?snapshot\b[^%]*%\}", "", sql)
+    query = static_dbt_select(body)
+    if (query is None or len(query.expressions) != 1 or not query.expressions[0].is_star
+            or not query.args.get("from_") or query.args.get("joins") or len(list(query.find_all(exp.Table))) != 1):
+        return sql
+    amended = re.sub(r"\bstrategy\s*=\s*(['\"])timestamp\1",
+                     "strategy='check'" + ("" if re.search(r"\bcheck_cols\s*=", settings) else ", check_cols='all'"), settings)
+    amended, count = re.subn(r",\s*\bupdated_at\s*=\s*(['\"])[a-zA-Z_]\w*\1", "", amended)
+    if count != 1:
+        return sql
+    return sql[:config.start(1)] + amended + sql[config.end(1):]
 
 
 LOCAL_DBT_DEPENDENCY = """
@@ -810,29 +1523,6 @@ def restore_wishlist_reference(sql):
         r"\{\{\s*ref\(\s*(['\"])stg_digital__wishlists\1\s*\)\s*\}\}",
         "{{ source('digital', 'WISHLISTS') }}", sql,
     )
-
-
-def normalize_new_product_months(instruction, sql):
-    """Keep month endpoints nullable for products with only one month of activity."""
-    columns = ("first_month_units", "last_month_units")
-    if not all(re.search(rf"\|\s*{column}\s*\|[^\n]+NULL if months_active < 2", instruction)
-               for column in columns):
-        return sql
-    projection = re.compile(
-        r"(?m)^(?P<indent>[ \t]*)months_active,[ \t]*\n"
-        r"[ \t]*first_month_units,[ \t]*\n"
-        r"[ \t]*last_month_units,[ \t]*\n"
-        r"[ \t]*month_velocity_change,"
-    )
-    if len(list(projection.finditer(sql))) != 1:
-        return sql
-
-    def guarded_output(match):
-        indent = match["indent"]
-        fields = [f"case when months_active >= 2 then {name} end as {name}," for name in columns]
-        return "\n".join(f"{indent}{field}" for field in ("months_active,", *fields, "month_velocity_change,"))
-
-    return projection.sub(guarded_output, sql)
 
 
 def source_filter_contract(sql):
@@ -896,6 +1586,39 @@ def source_filter_contract(sql):
 def missing_source_filters(expected, actual):
     return {ref: missing for ref, filters in expected.items()
             if (missing := sorted(set(filters) - set(actual.get(ref, []))))}
+
+
+def requires_preserved_source_filters(instruction):
+    match = re.search(
+        r"\b(?:preserve|retain|keep)\s+(?:all\s+)?(?:the\s+)?(?:existing|original|starter|upstream)\s+"
+        r"(?:source\s+)?filters\b(?P<tail>[^.\n]*)", instruction, re.I,
+    )
+    return bool(match and not re.search(r"\b(?:except|unless|other than)\b", match["tail"], re.I))
+
+
+def restore_preserved_source_filters(instruction, sql, expected):
+    """Restore direct source predicates when the public requirement explicitly preserves them."""
+    actual = source_filter_contract(sql)
+    if not requires_preserved_source_filters(instruction) or actual is None:
+        return sql
+    missing = missing_source_filters(expected, actual)
+    if len(missing) != 1:
+        return sql
+    (ref, filters), = missing.items()
+    literal_ref = r"\{\{\s*ref\(\s*['\"]" + re.escape(ref) + r"['\"]\s*\)\s*\}\}"
+    if len(re.findall(literal_ref, sql)) != 1 or "{%" in sql:
+        return sql
+    where = re.search(
+        rf"\bfrom[ \t]+{literal_ref}(?:[ \t]+(?:as[ \t]+)?\w+)?[ \t]*\r?\n"
+        r"[ \t]*where[ \t]+(?P<predicate>[^\r\n]+)(?=\r?\n[ \t]*(?:\)|group\s+by\b|$))",
+        sql, re.I,
+    )
+    if not where or re.search(r"--|/\*|\{|\bor\b", where["predicate"], re.I):
+        return sql
+    offset = where.end("predicate")
+    amended = sql[:offset].rstrip() + " AND " + " AND ".join(filters) + sql[offset:]
+    confirmed = source_filter_contract(amended)
+    return amended if confirmed is not None and not missing_source_filters(expected, confirmed) else sql
 
 
 def checks_source_exclusion(instruction):

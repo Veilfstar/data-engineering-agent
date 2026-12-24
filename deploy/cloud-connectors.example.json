@@ -1,0 +1,30 @@
+[
+  {
+    "type": "snowflake",
+    "settings": { "account": "", "username": "", "warehouse": "", "database": "", "schema": "PUBLIC" },
+    "credentials": { "password": "" },
+    "table": "CONNECTOR_VALIDATION",
+    "sql": "SELECT * FROM CONNECTOR_VALIDATION"
+  },
+  {
+    "type": "bigquery",
+    "settings": { "projectId": "", "dataset": "", "location": "" },
+    "credentials": {},
+    "table": "connector_validation",
+    "sql": "SELECT * FROM `PROJECT.DATASET.connector_validation`"
+  },
+  {
+    "type": "databricks",
+    "settings": { "host": "", "warehouseId": "", "catalog": "", "schema": "" },
+    "credentials": { "token": "" },
+    "table": "connector_validation",
+    "sql": "SELECT * FROM connector_validation"
+  },
+  {
+    "type": "redshift",
+    "settings": { "host": "", "port": 5439, "database": "", "schema": "public", "username": "", "tls": true },
+    "credentials": { "password": "" },
+    "table": "connector_validation",
+    "sql": "SELECT * FROM public.connector_validation"
+  }
+]

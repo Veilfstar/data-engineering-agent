@@ -3679,6 +3679,21 @@ const runMigrations = (db: DatabaseSync): void => {
     );
     CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 
+    CREATE TABLE IF NOT EXISTS session_followups (
+      serial INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id TEXT NOT NULL,
+      session_id TEXT NOT NULL,
+      id TEXT NOT NULL,
+      text TEXT NOT NULL,
+      payload_json TEXT,
+      created_at INTEGER NOT NULL,
+      claim_token TEXT,
+      claim_until INTEGER,
+      UNIQUE (user_id, session_id, id),
+      FOREIGN KEY (user_id, session_id) REFERENCES sessions(user_id, id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_session_followups ON session_followups(user_id, session_id, serial);
+
     CREATE TABLE IF NOT EXISTS session_branches (
       id TEXT NOT NULL,
       user_id TEXT NOT NULL,
@@ -4100,6 +4115,9 @@ const runMigrations = (db: DatabaseSync): void => {
   });
   runSchemaMigration(db, "0018_session_intents", "Ensure session intent schema", () => {
     initializeSessionIntentSchema(db);
+  });
+  runSchemaMigration(db, "0019_session_followup_payload", "Persist shared follow-up inputs", () => {
+    ensureColumn(db, "session_followups", "payload_json", "TEXT");
   });
 };
 

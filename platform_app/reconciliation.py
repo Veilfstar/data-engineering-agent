@@ -62,6 +62,7 @@ class ReconciliationContract(runner.ContractModel):
     max_right_only: int = Field(default=0, ge=0)
     max_mismatched: int = Field(default=0, ge=0)
     group_gate: GroupGate | None = None
+    reject_sample_snapshots: bool = False
 
     @model_validator(mode="after")
     def validate_names(self):
@@ -355,14 +356,20 @@ def open_sources(database, right_database):
 
 
 def run(database, contract, candidate, knowledge=None, *, preview_limit=0, right_database=None, preflight=False,
-        revision=None):
+        revision=None, capture_full_result=False):
     if not 0 <= preview_limit <= 50:
         raise ValueError("Preview limit must be between 0 and 50")
-    if preflight:
+    if preflight or (revision is None and contract.reject_sample_snapshots):
         revision = runner.input_revision(database, contract, candidate, right_database)
     runner.verify_revision(revision, database, contract, candidate, right_database)
     report = {"task": contract.task, "model_calls": 0}
     cross_file = right_database is not None
+    left_proof = runner.snapshot_receipt(database)
+    proofs = {"left": left_proof, "right": runner.snapshot_receipt(right_database) if cross_file else left_proof}
+    if any(proof["mode"] != "local_file" for proof in proofs.values()):
+        report["source_captures"] = proofs
+    if contract.reject_sample_snapshots and any(proof["mode"] in {"sample", "unverified"} for proof in proofs.values()):
+        return report | {"status": "RECONCILIATION_SNAPSHOT_INCOMPLETE"}
     if cross_file:
         report["source_mode"] = "cross_file"
     with open_sources(database, right_database) as (db, catalogs):
@@ -397,6 +404,7 @@ def run(database, contract, candidate, knowledge=None, *, preview_limit=0, right
         counts = checks["counts"]
         differences = sum(count for name, count in counts.items() if name != "MATCHED")
         preview = preview_differences(db, sql, contract, preview_limit, differences) if preview_limit else None
+        captured = runner.capture_result(db, sql, differences_only=True) if capture_full_result else {}
     runner.verify_revision(revision, database, contract, candidate, right_database)
     report.update(
         status="PASSED" if checks["passed"] else "RECONCILIATION_MISMATCH",
@@ -409,4 +417,5 @@ def run(database, contract, candidate, knowledge=None, *, preview_limit=0, right
                                  database, knowledge, insufficient_coverage=insufficient, right_database=right_database)
     if preview is not None:
         report["preview"] = preview
+    report.update(captured)
     return report

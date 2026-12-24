@@ -281,10 +281,6 @@ const duckDbCloseDatabase = async (database: DuckDbModule.Database): Promise<voi
   });
 
 const applyStandardLimit = (sql: string, limit: number): string => {
-  if (/\bLIMIT\s+\d+\b/iu.test(sql)) {
-    return sql;
-  }
-
   return `SELECT * FROM (${sql}) AS readonly_query LIMIT ${limit}`;
 };
 

@@ -1,8 +1,8 @@
 {
   "S0": {
     "status": "PASSED",
-    "evidence": "evidence/s0.json",
-    "sha256": "8d7d19b903bd49f7f0692060aabb204dea738328b18c39ccda2b8a971a506c87"
+    "evidence": "evidence/s0-ef7acd507ff51168.json",
+    "sha256": "ef7acd507ff5116892b28df84c887f2538d110417bca2b52c0a73a12b9196df1"
   },
   "S1": {
     "status": "PASSED",

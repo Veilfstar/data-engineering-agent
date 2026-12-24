@@ -12,6 +12,11 @@ services:
       HF_HUB_OFFLINE: "1"
     entrypoint: &datus-web-entry ["python", "/config/agent_web.py"]
     command: ["--host", "0.0.0.0", "--config", "/config/agent.yml", "--datasource", "lever"]
+    healthcheck: &datus-web-health
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/openapi.json', timeout=3).close()"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
     ports:
       - "127.0.0.1:8000:8000"
     volumes:
@@ -31,6 +36,7 @@ services:
     environment: *datus-environment
     entrypoint: *datus-web-entry
     command: ["--host", "0.0.0.0", "--config", "/config/agent.yml", "--datasource", "retail"]
+    healthcheck: *datus-web-health
     ports:
       - "127.0.0.1:${DATUS_RETAIL_PORT:-8001}:8000"
     volumes:

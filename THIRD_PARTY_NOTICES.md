@@ -7,3 +7,4 @@
 - WrenAI 按目录适用不同许可证，具体以参考副本 LICENSE、LICENSE-APACHE-2.0、LICENSE-AGPL-3.0 和 LICENSE-CC-BY-4.0 为准。
 - Agentic Data Engineering 归档没有顶层许可证。实施时仅参考契约结构。
 - Lever 数据和 Compose 来自 Datus 官方 Quickstart v1 发布包。下载文件及源数据库的哈希见 `locks/data-sha256.txt`。
+- `services/semantic-graph` 复用上传归档中的语义图服务。保留原始 MIT 许可证、依赖锁和源码。

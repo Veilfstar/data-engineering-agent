@@ -105,7 +105,14 @@ export class RedisAdapter implements DataSourceAdapter {
     if (query.table !== "redis_keys") {
       throw new Error(`Table not found: ${query.table}`);
     }
-    return await this.readKeys(query.limit, input.signal);
+    const schema = (await this.inspectSchema()).tables[0];
+    if (query.columns.some(column => !schema?.columns.some(field => field.name === column))) {
+      throw new Error("REDIS_UNKNOWN_FIELD");
+    }
+    const result = await this.readKeys(query.limit, input.signal);
+    if (!query.columns.length) return result;
+    const indexes = query.columns.map(column => result.columns.indexOf(column));
+    return { ...result, columns: query.columns, rows: result.rows.map(row => indexes.map(index => row[index] ?? null)) };
   }
 
   private async readKeys(limit: number, signal?: AbortSignal | undefined): Promise<TableResult> {
@@ -115,7 +122,7 @@ export class RedisAdapter implements DataSourceAdapter {
       database: numberConfig(this.config, "database", 0)
     }) as RedisReadonlyClient;
     const abort = (): void => {
-      void client.disconnect();
+      void client.disconnect().catch(() => undefined);
     };
     try {
       signal?.addEventListener("abort", abort, { once: true });
@@ -134,7 +141,7 @@ export class RedisAdapter implements DataSourceAdapter {
       return rowsToTableResult(rows);
     } finally {
       signal?.removeEventListener("abort", abort);
-      await client.quit();
+      if (!signal?.aborted) await client.quit();
     }
   }
 

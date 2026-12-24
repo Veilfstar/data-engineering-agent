@@ -85,6 +85,7 @@ export type PreviewTableInput = {
   datasource_id: string;
   table: string;
   limit?: number;
+  expected_rows?: number;
 };
 
 export type RunSqlReadonlyInput = {
@@ -124,6 +125,7 @@ export type TableResult = {
   columns: string[];
   rows: unknown[][];
   row_count: number;
+  audit_log_id?: string;
 };
 
 export type SqlExecutionResult = TableResult & {

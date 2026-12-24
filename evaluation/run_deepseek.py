@@ -5,13 +5,63 @@ import json
 import os
 import subprocess
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 from uuid import UUID, uuid4
 
 from evaluation.run_primary import summarize
-from platform_app.evaluation_queue import acceptance_snapshot, primary_suite
+from platform_app.evaluation_queue import acceptance_path, acceptance_snapshot, primary_suite
 from platform_app.harbor_contract import harness_sha256, local_task_sha256
 from platform_app.lever import ROOT, sha256
+from platform_app.runtime.acceptance import integration_acceptance_details
+
+
+class EvaluationBusy(ValueError):
+    pass
+
+
+@contextmanager
+def evaluation_lock(directory):
+    directory.mkdir(parents=True, exist_ok=True)
+    # The OS releases this lock when the controlling process exits.
+    with (directory / "deepseek-harbor.lock").open("a+b") as handle:
+        handle.seek(0)
+        try:
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            raise EvaluationBusy("Another DeepSeek Harbor command already owns this workspace") from exc
+        yield
+
+
+def recorded_attempt(row, output_root, identity):
+    """Recover only the exact run reserved by the parent and backed by native evidence."""
+    if not row.get("run_id"):
+        return None
+    try:
+        run_id = UUID(str(row["run_id"]))
+        receipt = json.loads((output_root / run_id.hex / "run.json").read_text(encoding="utf-8"))
+        spec = row["spec"]
+        if (receipt["suite"], receipt["tasks"], receipt["experiment_group"], receipt["rounds"], receipt["model"],
+                receipt["budget"]["provider"], receipt["budget"]["harness_sha256"]) != (
+                "harbor", [spec["task"]], spec["group"], spec["rounds"], spec["model"], "deepseek", identity):
+            return None
+        if type(receipt["returncode"]) is not int:
+            return None
+        recovered = {**row, "result_ids": [run_id],
+                     "status": "COMPLETED" if receipt["returncode"] == 0 else "FAILED"}
+        cases = summarize([recovered], identity)["cases"]
+        if not cases or any(case.get("error_category") in {
+            "RUN_EVIDENCE_MISMATCH", "HARNESS_REVISION_MISMATCH", "RUN_EVIDENCE_UNAVAILABLE",
+        } for case in cases):
+            return None
+        return recovered
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
 
 
 def verified_passes(previous, allowed_specs):
@@ -45,9 +95,29 @@ def main():
     parser.add_argument("--list-only", action="store_true", help="Print the planned slots without launching Harbor")
     parser.add_argument("--finish-batch", action="store_true", help="Continue after an official score of zero")
     parser.add_argument("--sample", type=Path, help="Use a frozen Data-Eng-Bench sampling manifest")
+    parser.add_argument("--first-pass", action="store_true",
+                        help="Measure one attempt per case from a separate, frozen sample")
     args = parser.parse_args()
+    if args.first_pass and (not args.sample or args.reuse or args.remaining_from):
+        parser.error("--first-pass requires --sample and either --fresh or --resume")
+    report_root = ROOT / "workspaces/workbench-runtime"
+    if args.list_only:
+        return execute(args, parser, report_root)
+    try:
+        with evaluation_lock(report_root):
+            return execute(args, parser, report_root)
+    except EvaluationBusy as exc:
+        parser.error(str(exc))
+
+
+def execute(args, parser, report_root):
     plan = primary_suite()
-    acceptance, acceptance_digest = acceptance_snapshot()
+    # Planning remains available when local integration evidence needs attention.
+    acceptance = acceptance_path()
+    if args.list_only:
+        acceptance_digest = sha256(acceptance) if acceptance.is_file() else None
+    else:
+        acceptance, acceptance_digest = acceptance_snapshot()
     identity = harness_sha256(ROOT)
     output_root = ROOT / "workspaces/evaluations"
     model = "deepseek-flash"
@@ -66,8 +136,15 @@ def main():
             parser.error("The sample has an inconsistent task count")
         for task, case in sample_tasks.items():
             if (not task.isascii() or not task.replace("-", "").isalnum()
+                    or not (dataset / "tasks" / task / "task.toml").is_file()
                     or local_task_sha256(dataset / "tasks" / task) != case["task_sha256"]):
                 parser.error(f"The sampled task changed after selection: {task}")
+        if args.first_pass:
+            history = json.loads((ROOT / "evaluation/harbor-results.json").read_text(encoding="utf-8"))
+            known = set(plan["tasks"]) | {case["task"] for case in history["results"]}
+            overlap = sorted(known.intersection(sample_tasks))
+            if overlap or any(case["status"] != "to_run" for case in sample_tasks.values()):
+                parser.error(f"First-pass sampling requires new cases outside the published suite: {overlap}")
         sample_digest = sha256(sample_path)
         plan = {**plan, "tasks": list(sample_tasks), "rounds": 1}
     requests = []
@@ -76,8 +153,11 @@ def main():
             "spec": {"task": task, "group": "full_platform", "rounds": plan["rounds"], "model": model},
             "status": "QUEUED", "result_ids": [],
         })
-    report_root = ROOT / "workspaces/workbench-runtime"
     path = report_root / f"deepseek-harbor-{uuid4().hex}.json"
+    if args.first_pass and args.fresh:
+        path = report_root / f"deepseek-harbor-first-pass-{sample_digest[:16]}-{identity[:16]}.json"
+        if path.exists() and not args.list_only:
+            parser.error(f"This frozen sample and harness already have a report. Use --resume {path}")
     skipped_passed = []
     if args.reuse:
         pilot = json.loads((output_root / args.reuse.hex / "run.json").read_text(encoding="utf-8"))
@@ -94,15 +174,22 @@ def main():
         if previous_path.parent != report_root:
             parser.error("Resume requires a report in the workbench runtime directory")
         previous = json.loads(previous_path.read_text(encoding="utf-8"))
+        if bool(previous.get("first_pass")) != args.first_pass:
+            parser.error("Resume requires the original first-pass setting")
         if ((previous["provider"], previous["model"], previous["plan_sha256"], previous["acceptance_sha256"])
                 != ("deepseek", model, plan_digest, acceptance_digest)):
             parser.error("The previous report belongs to a different experiment")
         if previous.get("sample_sha256") and previous["sample_sha256"] != sample_digest:
             parser.error("Use the original frozen sample when resuming its report")
-        if any(row["status"] == "RUNNING" for row in previous["requests"]):
-            parser.error("Resolve the running request before resuming")
+        for index, row in enumerate(previous["requests"]):
+            if row["status"] == "RUNNING":
+                recovered = recorded_attempt(row, output_root, previous["harness_sha256"])
+                if recovered is None:
+                    parser.error(f"Attempt {row.get('run_id', 'unknown')} has no verified receipt. "
+                                 "The original run may still be active. Resume after its evidence is available.")
+                previous["requests"][index] = recovered
         allowed = {(row["spec"]["task"], row["spec"]["group"]): row["spec"] for row in requests}
-        skipped_passed = verified_passes(previous, allowed)
+        skipped_passed = [] if args.first_pass else verified_passes(previous, allowed)
         passed_slots = {(row["spec"]["task"], row["spec"]["group"]): row for row in skipped_passed}
         if args.remaining_from:
             requests = [row for slot, row in zip(allowed, requests, strict=True) if slot not in passed_slots]
@@ -110,19 +197,32 @@ def main():
             if (previous["harness_sha256"] != identity or previous.get("skipped_passed")
                     or [row["spec"] for row in previous["requests"]] != list(allowed.values())):
                 parser.error("Resume requires a complete matrix from the same harness. Use --remaining-from for a subset.")
-            for slot, row in zip(allowed, requests, strict=True):
+            for slot, row, prior in zip(allowed, requests, previous["requests"], strict=True):
+                if args.first_pass:
+                    row.update(status=prior["status"], result_ids=prior["result_ids"])
+                    if prior.get("run_id"):
+                        row["run_id"] = prior["run_id"]
+                    if prior.get("error_category"):
+                        row["error_category"] = prior["error_category"]
+                    continue
                 if slot in passed_slots:
                     prior = passed_slots[slot]
                     row.update(status=prior["status"], result_ids=prior["result_ids"])
+            if args.first_pass:
+                path = previous_path
     if sample_tasks:
         carried = {task for task, case in sample_tasks.items() if case["status"] == "carried"}
         if carried - {row["spec"]["task"] for row in skipped_passed}:
             parser.error("The sampled carried cases require their verified previous scores")
     if args.list_only:
-        upcoming = [row["spec"] for row in requests if not row["result_ids"]]
+        upcoming = [row["spec"] for row in requests if row["status"] == "QUEUED"]
+        gates = integration_acceptance_details(acceptance)
         print(json.dumps({"skipped_passed": [row["spec"] for row in skipped_passed],
                           "will_run": upcoming[:1] if sample_tasks else upcoming,
-                          "remaining_count": len(upcoming)}, indent=2))
+                          "remaining_count": len(upcoming),
+                          "integration_gates": {stage: row["status"] for stage, row in gates.items()},
+                          "gate_errors": {stage: row for stage, row in gates.items()
+                                          if row["status"] == "invalid"}}, indent=2))
         return 0
     print(path, flush=True)
 
@@ -138,6 +238,8 @@ def main():
         if sample_digest:
             data.update(sample_sha256=sample_digest, sample_file=str(sample_path),
                         categories={task: case["category"] for task, case in sample_tasks.items()})
+        if args.first_pass:
+            data.update(first_pass=True, scope="frozen-first-attempt")
         temp = path.with_suffix(".tmp")
         temp.write_text(json.dumps(data, default=str, indent=2) + "\n", encoding="utf-8")
         temp.replace(path)
@@ -146,35 +248,39 @@ def main():
     snapshot()
     official_failures = False
     env = {**os.environ, "PYTHONUTF8": "1", "LITELLM_LOCAL_MODEL_COST_MAP": "True"}
+    if args.first_pass:
+        env = {name: value for name, value in env.items()
+               if not (name.startswith("HARBOR_") and name.endswith("_REPAIR_RUN"))}
     for request in requests:
-        if request["result_ids"]:
+        if request["status"] != "QUEUED":
             continue
         spec = request["spec"]
         if sample_digest and local_task_sha256(dataset / "tasks" / spec["task"]) != sample_tasks[spec["task"]]["task_sha256"]:
             raise ValueError(f"The sampled task changed during the batch: {spec['task']}")
         print(spec["task"], spec["group"], flush=True)
-        request["status"] = "RUNNING"
+        request.update(status="RUNNING", run_id=uuid4().hex)
         snapshot()
-        child = subprocess.run([
+        command = [
             sys.executable, "-m", "platform_app.measure", "harbor", "--deepseek",
             "--acceptance", str(acceptance), "--executable", str(Path(sys.executable).with_name("harbor.exe")),
             "--task", spec["task"], "--group", spec["group"], "--rounds", str(spec["rounds"]),
-            "--harness-sha256", identity,
-        ], cwd=ROOT, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace")
+            "--harness-sha256", identity, "--acceptance-sha256", acceptance_digest, "--run-id", request["run_id"],
+        ]
+        if sample_digest:
+            command.extend(["--local-task-sha256", sample_tasks[spec["task"]]["task_sha256"]])
+        child = subprocess.run(command, cwd=ROOT, env=env, capture_output=True, text=True,
+                               encoding="utf-8", errors="replace")
         if child.stderr:
             print(child.stderr, file=sys.stderr, flush=True)
-        for line in reversed(child.stdout.splitlines()):
-            output = Path(line).resolve()
-            if output.parent == output_root and (output / "run.json").is_file():
-                request["result_ids"] = [UUID(output.name)]
-                break
-        request["status"] = "COMPLETED" if child.returncode == 0 else "FAILED"
-        if not request["result_ids"]:
-            request["error_category"] = "RUN_EVIDENCE_UNAVAILABLE"
+        recovered = recorded_attempt(request, output_root, identity)
+        if recovered:
+            request.update(recovered)
+        else:
+            request.update(status="FAILED", error_category="RUN_EVIDENCE_UNAVAILABLE")
         snapshot()
         cases = summarize([request], identity)["cases"]
         print(json.dumps(cases, default=str), flush=True)
-        if child.returncode != 0 or any(case["passed"] is None for case in cases):
+        if request["status"] == "FAILED" or any(case["passed"] is None for case in cases):
             print("Stopped after the first failed run or official judgment. Review the saved evidence before resuming.",
                   flush=True)
             return 1

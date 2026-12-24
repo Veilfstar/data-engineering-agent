@@ -334,6 +334,77 @@ def test_register_user_database_and_run_contract(tmp_path, monkeypatch):
     assert client.post("/v1/contract-runner/run", headers=headers, json=body).json()["preview"]["rows"] == [["3"]]
 
 
+def test_native_source_snapshot_is_private_and_exports_beyond_preview(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from platform_app import api
+
+    monkeypatch.setattr(runner, "DATASET_DIRECTORY", tmp_path)
+    monkeypatch.setattr(api.store, "setting", lambda _: "snapshot-token")
+    first = {"Authorization": "Bearer snapshot-token", "X-Workspace-Owner": "reader-a"}
+    other = {"Authorization": "Bearer snapshot-token", "X-Workspace-Owner": "reader-b"}
+    client = TestClient(api.app)
+    snapshot = client.post("/v1/contract-runner/snapshot", headers=first,
+                           json={"columns": ["id", "label"], "rows": [[1, "first"], [2, "second"]]})
+    assert snapshot.status_code == 201
+    dataset = snapshot.json()["dataset"]
+    assert client.get("/v1/contract-runner/datasets", headers=other).json() == {"datasets": []}
+    assert client.get("/v1/contract-runner/catalog", headers=other, params={"dataset": dataset}).status_code == 404
+    payload = {"dataset": dataset, "preview_limit": 1, "capture_full_result": True, "contract": {
+        "schema_name": "main", "table": "snapshot", "grain": ["id"],
+        "fields": {"id": {"source": "id"}, "label": {"source": "label"}},
+    }}
+    assert client.post("/v1/contract-runner/run", headers=other, json=payload).status_code == 404
+    report = client.post("/v1/contract-runner/run", headers=first, json=payload).json()
+    assert report["status"] == "PASSED"
+    assert len(report["preview"]["rows"]) == 1
+    assert sorted(report["result"]["rows"]) == [["1", "first"], ["2", "second"]]
+
+    reconciliation = {
+        "task": "reconciliation", "left": {"schema_name": "main", "table": "snapshot"},
+        "right": {"schema_name": "main", "table": "snapshot"},
+        "keys": [{"left": "id", "right": "id"}], "comparisons": {"label": {"left": "label", "right": "label"}},
+        "reject_sample_snapshots": True,
+    }
+    run_url = "/v1/contract-runner/run"
+    blocked = client.post(run_url, headers=first, json={"dataset": dataset, "contract": reconciliation})
+    assert blocked.json()["status"] == "RECONCILIATION_SNAPSHOT_INCOMPLETE"
+    capture = {"columns": ["id", "label"], "rows": [[1, "first"], [2, "second"]],
+               "audit_id": "d85cfd40-bf9a-4e3b-b90e-3d045d0c5a9c", "result_source": "catalog/inventory"}
+    assert client.post("/v1/contract-runner/snapshot", headers=first,
+                       json=capture | {"expected_rows": 3}).status_code == 422
+    verified = client.post("/v1/contract-runner/snapshot", headers=first,
+                           json=capture | {"expected_rows": 2}).json()
+    assert verified["sample"] is False
+    result = client.post(run_url, headers=first, json={"dataset": verified["dataset"], "contract": reconciliation}).json()
+    assert result["status"] == "PASSED"
+    assert result["source_captures"]["left"]["audit_id"] == capture["audit_id"]
+    checked_dataset = verified["dataset"]
+    checked_file = tmp_path / checked_dataset
+    checked_input = {"dataset": checked_dataset, "contract": reconciliation}
+    catalog = "/v1/contract-runner/catalog"
+    assert client.get(catalog, headers=first, params={"dataset": checked_dataset}).json()["capture"] == verified["capture"]
+    preflight = client.post("/v1/contract-runner/preflight", headers=first, json=checked_input).json()
+    assert preflight["status"] == "PREFLIGHT_READY"
+    receipt = runner.snapshot_receipt_path(checked_file)
+    saved_receipt = receipt.read_text(encoding="utf-8")
+    legacy = {key: value for key, value in verified["capture"].items() if key != "file_sha256"}
+    receipt.write_text(json.dumps(legacy), encoding="utf-8")
+    legacy_result = client.post(run_url, headers=first, json=checked_input).json()
+    assert legacy_result["status"] == "RECONCILIATION_SNAPSHOT_INCOMPLETE"
+    assert legacy_result["source_captures"]["left"]["reason"] == "legacy_receipt"
+    receipt.write_text(saved_receipt, encoding="utf-8")
+    with duckdb.connect(str(checked_file)) as db:
+        db.execute("UPDATE snapshot SET label = 'changed' WHERE id = 1")
+        assert db.execute("SELECT count(*) FROM snapshot").fetchone() == (2,)
+    assert client.post(run_url, headers=first, json=checked_input | {
+        "input_revision": preflight["input_revision"],
+    }).status_code == 409
+    changed = client.post(run_url, headers=first, json=checked_input).json()
+    assert changed["status"] == "RECONCILIATION_SNAPSHOT_INCOMPLETE"
+    assert changed["source_captures"]["left"]["reason"] == "file_changed"
+    assert client.get(catalog, headers=first, params={"dataset": checked_dataset}).json()["capture"]["mode"] == "unverified"
+
+
 def test_revision_guard_discards_results_when_file_changes_during_run(satellite, tmp_path, monkeypatch):
     import os
 

@@ -1,0 +1,232 @@
+{
+  "dataset": "snowflake-labs/data-eng-bench",
+  "revision": "74d4bcd4192e1959754f683841f9f602b8bc86e1",
+  "dataset_sha256": "adc334f98b69e92524353b4db3d75e9db18b08af6771c862d3caa6f2617f7ac1",
+  "population": 103,
+  "backend": "duckdb",
+  "experiment_group": "full_platform",
+  "rounds_for_new_cases": 1,
+  "sample_size": 30,
+  "reference_scale": "Fast-30",
+  "selection_frame": "harbor-sample-52.json",
+  "selection": "Exclude previously graded and locally attempted Harbor tasks. Rank remaining tasks by seeded SHA-256 within categories. Allocate 19, 4, 5, 2 after the bug-fix category was limited to four eligible tasks.",
+  "seed": "data-eng-bench-first-pass-fast30-v1",
+  "categories": {
+    "analytics": 19,
+    "development_and_bug_fixes": 4,
+    "data_engineering": 5,
+    "dimensional_modeling_and_snapshots": 2
+  },
+  "cases": [
+    {
+      "category": "analytics",
+      "task": "dbt-customer-lifetime-value",
+      "difficulty": "hard",
+      "status": "to_run",
+      "task_sha256": "e4cc175a4635bd820c08a49b6c5f73abde30a2235f4780d200d74f0d44816b75"
+    },
+    {
+      "category": "development_and_bug_fixes",
+      "task": "dbt-multi-warehouse-stock-rebalance",
+      "difficulty": "hard",
+      "status": "to_run",
+      "task_sha256": "2e75a879864b5acbc048b215b7f07fa1c59c6bb59dbb1c2bb6710911a7a4eaf1"
+    },
+    {
+      "category": "data_engineering",
+      "task": "late-arriving-orders-reconciliation",
+      "difficulty": "hard",
+      "status": "to_run",
+      "task_sha256": "f48df51f54ddb364fe79ff07353b718e8a81a5ac22a1fa836d1e9fb4a7a84c7f"
+    },
+    {
+      "category": "dimensional_modeling_and_snapshots",
+      "task": "dbt-fix-category-revenue",
+      "difficulty": "hard",
+      "status": "to_run",
+      "task_sha256": "5601f55eba676baaee854c661eca18b410f83e9f30ca674cd53f3c643158ee41"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-price-elasticity",
+      "difficulty": "hard",
+      "status": "to_run",
+      "task_sha256": "1a8aafe4f91055254edbe4f3dddd9601b0cdaa46483d3218ca588a9694af6972"
+    },
+    {
+      "category": "development_and_bug_fixes",
+      "task": "dbt-product-return-analysis",
+      "difficulty": "medium",
+      "status": "to_run",
+      "task_sha256": "384765d61c494f871bbf73a45a1c16fdd5153afed35f9714cfabaa3a99cba066"
+    },
+    {
+      "category": "data_engineering",
+      "task": "marketing-campaigns-harbor",
+      "difficulty": "hard",
+      "status": "to_run",
+      "task_sha256": "1982e4e14a26c61ad2aa87706804c837ec5737024113eb5d7b0ca589988e733b"
+    },
+    {
+      "category": "dimensional_modeling_and_snapshots",
+      "task": "dbt-fix-daily-cohorts",
+      "difficulty": "medium",
+      "status": "to_run",
+      "task_sha256": "7f9ce5776c1b4dfdc9de5e69991e2ea36446cd14bdda82bf47c835a4fde511ff"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-order-reconciliation",
+      "difficulty": "hard",
+      "status": "to_run",
+      "task_sha256": "9a9fb634bb373355f6525e8b45aed97952654019641620510d5c573a3e5e8fa9"
+    },
+    {
+      "category": "development_and_bug_fixes",
+      "task": "dbt-warehouse-fulfillment-analytics",
+      "difficulty": "medium",
+      "status": "to_run",
+      "task_sha256": "9910dd87aeb97ab5013c2fb028e9b1f22f36218ca1d7b19b55d15d5ca239d028"
+    },
+    {
+      "category": "data_engineering",
+      "task": "pos-operations",
+      "difficulty": "hard",
+      "status": "to_run",
+      "task_sha256": "fd2536c946dbcb2dac38eb8e8e1fed72f7fde1070fb835352f5d69fc0fc1d478"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-customer-geographic",
+      "difficulty": "easy",
+      "status": "to_run",
+      "task_sha256": "943b9b448fb7155183894343877991ef0b6643f53e503a3b743af01b5b624bb5"
+    },
+    {
+      "category": "development_and_bug_fixes",
+      "task": "dbt-campaign-roi-analysis",
+      "difficulty": "medium",
+      "status": "to_run",
+      "task_sha256": "b8900b09e83ffef7f71b88d6128be8c0237b3da83f7fb07133df1ad28830af2d"
+    },
+    {
+      "category": "data_engineering",
+      "task": "time-decay-attribution-model",
+      "difficulty": "hard",
+      "status": "to_run",
+      "task_sha256": "ada03b2a22a6be286a63b599c0186ac5e00a7156bc4ce05ae3e6d3a523135cbb"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-rfm-customer-tiering",
+      "difficulty": "very_hard",
+      "status": "to_run",
+      "task_sha256": "763fc36cca94bcfd6b7be4c9b27ad04595c54e9e0c294fd6974b999d55dcac15"
+    },
+    {
+      "category": "data_engineering",
+      "task": "payment-risk-scoring",
+      "difficulty": "medium",
+      "status": "to_run",
+      "task_sha256": "c44a6a93a12c931ba19adeaada821405c05b843830a65c973f89e0bb4969d57b"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-retail-task-07-cart-recovery",
+      "difficulty": "hard",
+      "status": "to_run",
+      "task_sha256": "4b9adf54f71f95c0f296a22b83e9e34192c379534401b0fde293a4fd4eb6030e"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-abc-classification",
+      "difficulty": "medium",
+      "status": "to_run",
+      "task_sha256": "31f096d44920836e45b487659b1ca41174915d48cecafda4b5523f32a53824b9"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-customer-ltv-fix",
+      "difficulty": "hard",
+      "status": "to_run",
+      "task_sha256": "f86dc441e572e6b7b84b3d8edc361477c8bf1af1873fc3f81848266263b42825"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-channel-attribution-analysis",
+      "difficulty": "medium",
+      "status": "to_run",
+      "task_sha256": "d3365d24b09454a0e92db57128cb0aa7d4335b136ed198c6cdd80750013e8250"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-product-category-analytics",
+      "difficulty": "hard",
+      "status": "to_run",
+      "task_sha256": "04bdb82eb658fda1b6f7ac53d1f2b1b55383bb46167192701964494d0321b078"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-customer-cross-sell-insights",
+      "difficulty": "hard",
+      "status": "to_run",
+      "task_sha256": "2ad17c4780b783f64dbaf74bf065d240a3828a6e5833486217aa69868509e2a6"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-retail-task-04-market-roi",
+      "difficulty": "medium",
+      "status": "to_run",
+      "task_sha256": "f8d2b85063b4c4c5c739d1c941223b4d5a3026ff84b3a3923044f9d2054e8aa4"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-fix-paid-search-attribution",
+      "difficulty": "medium",
+      "status": "to_run",
+      "task_sha256": "86250681460e620a9daf03217d91f06dd667d95f14ed28da3aee7f54f4bf56df"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-inventory-stockout-risk",
+      "difficulty": "medium",
+      "status": "to_run",
+      "task_sha256": "5588f834cc262367e22551a414fd7c28a92a3c318cc70e45cf8b9ae0761ee321"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-product-affinity",
+      "difficulty": "hard",
+      "status": "to_run",
+      "task_sha256": "4d6a14b21c064648509ac196d309c021054c64d5611431808104b816a7669ce8"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-test-orders-filter",
+      "difficulty": "medium",
+      "status": "to_run",
+      "task_sha256": "9bae86c3542ed0c00f6a262e43d5333fe0964875670a85536bde4c1c72deca8b"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-customer-acquisition-channel-performance",
+      "difficulty": "hard",
+      "status": "to_run",
+      "task_sha256": "2c140b9fc88ebbfe13670430217027bb3f7c54b077e1039ec4ad840d3c3bcf8e"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-multicurrency-lifo",
+      "difficulty": "very_hard",
+      "status": "to_run",
+      "task_sha256": "184e9501f6c40eaed889ddca18e4653aa1d0b75d8ce75f74555f1824ae5bc6f9"
+    },
+    {
+      "category": "analytics",
+      "task": "dbt-fix-repeat-purchase-cohort-revenue",
+      "difficulty": "medium",
+      "status": "to_run",
+      "task_sha256": "3ebb735cbf479ff7517fd4a9dfeec189044cd76cacf4339b9c13eeb958049251"
+    }
+  ]
+}

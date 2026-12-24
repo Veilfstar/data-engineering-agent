@@ -12,7 +12,7 @@ from datetime import date
 from contextlib import asynccontextmanager
 from hashlib import sha256 as digest
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 import duckdb
@@ -1339,14 +1339,101 @@ class PortableContractInput(BaseModel):
     dataset: str = Field(min_length=1, max_length=180)
     right_dataset: str | None = Field(default=None, min_length=1, max_length=180)
     input_revision: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    capture_full_result: bool = False
     contract: PortableContract
     candidate: str | None = Field(default=None, max_length=24000)
     preview_limit: int = Field(default=0, ge=0, le=50)
 
 
 @app.get("/v1/contract-runner/datasets")
-def portable_contract_datasets(actor=Depends(owner)):
-    return {"datasets": contract_runner.registered_datasets()}
+def portable_contract_datasets(actor=Depends(owner), x_workspace_owner: str = Header(default="", max_length=180)):
+    return {"datasets": [name for name in contract_runner.registered_datasets()
+                         if portable_dataset_visible(name, x_workspace_owner)]}
+
+
+def portable_snapshot_prefix(workspace_owner):
+    return f"snapshot-{digest(workspace_owner.encode()).hexdigest()[:24]}-"
+
+
+def portable_dataset_visible(name, workspace_owner):
+    return not name.startswith("snapshot-") or (bool(workspace_owner) and name.startswith(portable_snapshot_prefix(workspace_owner)))
+
+
+def portable_dataset(name, workspace_owner):
+    if not portable_dataset_visible(name, workspace_owner):
+        raise LookupError("Unknown dataset")
+    return contract_runner.registered_dataset(name)
+
+
+class PortableSnapshotInput(BaseModel):
+    columns: list[str] = Field(min_length=1, max_length=64)
+    rows: list[list[str | int | float | bool | None]] = Field(max_length=1000)
+    column_types: dict[str, str] = Field(default_factory=dict, max_length=64)
+    expected_rows: int | None = Field(default=None, ge=0, le=1000)
+    audit_id: UUID | None = None
+    result_source: str | None = Field(default=None, max_length=240)
+
+
+def snapshot_column_type(declared, values):
+    if "[MASKED]" in values:
+        return "VARCHAR"
+    kind = declared.strip().upper()
+    if kind in {"DATE", "TIMESTAMP", "TIMESTAMP WITH TIME ZONE", "TIMESTAMP WITHOUT TIME ZONE",
+                "SMALLINT", "INTEGER", "BIGINT", "BOOLEAN", "DOUBLE", "FLOAT"}:
+        return kind
+    decimal = re.fullmatch(r"(?:NUMERIC|DECIMAL)\((\d{1,2}),\s*(\d{1,2})\)", kind)
+    if decimal:
+        precision, scale = map(int, decimal.groups())
+        if 0 <= scale <= precision <= 38 and precision > 0:
+            return f"DECIMAL({precision},{scale})"
+    present = {type(value) for value in values if value is not None}
+    return {bool: "BOOLEAN", int: "BIGINT", float: "DOUBLE"}.get(next(iter(present)), "VARCHAR") if len(present) == 1 else "VARCHAR"
+
+
+@app.post("/v1/contract-runner/snapshot", status_code=201)
+def register_portable_snapshot(payload: PortableSnapshotInput, actor=Depends(owner),
+                               x_workspace_owner: str = Header(min_length=1, max_length=180)):
+    size = len(payload.columns)
+    if any(len(row) != size for row in payload.rows) or len(payload.model_dump_json().encode("utf8")) > 4 * 1024 * 1024:
+        raise HTTPException(422, "数据快照超限或字段不齐")
+    checked = payload.expected_rows is not None
+    if checked and (payload.expected_rows != len(payload.rows) or payload.audit_id is None):
+        raise HTTPException(422, "完整快照缺少一致的行数或审计证据")
+    labels = [column if re.fullmatch(contract_runner.NAME, column) else f"column_{index + 1}"
+              for index, column in enumerate(payload.columns)]
+    if len({label.lower() for label in labels}) != size:
+        labels = [f"column_{index + 1}" for index in range(size)]
+    values = list(zip(*payload.rows)) if payload.rows else [()] * size
+    types = [snapshot_column_type(payload.column_types.get(name, ""), column)
+             for name, column in zip(payload.columns, values, strict=True)]
+    directory = contract_runner.DATASET_DIRECTORY
+    directory.mkdir(parents=True, exist_ok=True)
+    name = f"{portable_snapshot_prefix(x_workspace_owner)}{uuid4().hex[:16]}.duckdb"
+    pending = directory / (name + ".upload")
+    target = directory / name
+    receipt_path = contract_runner.snapshot_receipt_path(target)
+    receipt = {"mode": "row_count_checked" if checked else "sample", "rows": len(payload.rows)}
+    if checked:
+        receipt.update(audit_id=str(payload.audit_id), source=payload.result_source,
+                       expected_rows=payload.expected_rows)
+    columns = ", ".join(f"{contract_runner.identifier(label)} {kind}" for label, kind in zip(labels, types, strict=True))
+    try:
+        with duckdb.connect(str(pending), config={"enable_external_access": "false"}) as db:
+            db.execute(f"CREATE TABLE snapshot ({columns})")
+            if payload.rows:
+                db.executemany(f"INSERT INTO snapshot VALUES ({', '.join(['?'] * size)})", payload.rows)
+        if checked:
+            receipt["file_sha256"] = sha256(pending)
+        receipt_path.write_text(json.dumps(receipt, ensure_ascii=False), encoding="utf-8")
+        pending.replace(target)
+    except (duckdb.Error, OverflowError) as exc:
+        raise HTTPException(422, "无法将取样写入 DuckDB 快照") from exc
+    finally:
+        pending.unlink(missing_ok=True)
+        if not target.is_file():
+            receipt_path.unlink(missing_ok=True)
+    return {"dataset": name, "rows": len(payload.rows), "columns": dict(zip(labels, payload.columns, strict=True)),
+            "sample": not checked, "capture": receipt}
 
 
 @app.post("/v1/contract-runner/datasets", status_code=201)
@@ -1377,9 +1464,12 @@ async def register_portable_dataset(request: Request, filename: str = Query(min_
 
 
 @app.get("/v1/contract-runner/catalog")
-def portable_contract_catalog(dataset: str = Query(min_length=1, max_length=180), actor=Depends(owner)):
+def portable_contract_catalog(dataset: str = Query(min_length=1, max_length=180), actor=Depends(owner),
+                              x_workspace_owner: str = Header(default="", max_length=180)):
     try:
-        return contract_runner.describe_dataset(contract_runner.registered_dataset(dataset))
+        source = portable_dataset(dataset, x_workspace_owner)
+        capture = contract_runner.snapshot_receipt(source)
+        return contract_runner.describe_dataset(source) | {"capture": capture}
     except LookupError as exc:
         raise HTTPException(404, "找不到已登记的 DuckDB 数据集") from exc
     except (OSError, duckdb.Error) as exc:
@@ -1387,25 +1477,28 @@ def portable_contract_catalog(dataset: str = Query(min_length=1, max_length=180)
 
 
 @app.post("/v1/contract-runner/run")
-def portable_contract_run(payload: PortableContractInput, actor=Depends(owner)):
-    return execute_portable_contract(payload)
+def portable_contract_run(payload: PortableContractInput, actor=Depends(owner),
+                          x_workspace_owner: str = Header(default="", max_length=180)):
+    return execute_portable_contract(payload, workspace_owner=x_workspace_owner)
 
 
 @app.post("/v1/contract-runner/preflight")
-def portable_contract_preflight(payload: PortableContractInput, actor=Depends(owner)):
-    return execute_portable_contract(payload, preflight=True)
+def portable_contract_preflight(payload: PortableContractInput, actor=Depends(owner),
+                                x_workspace_owner: str = Header(default="", max_length=180)):
+    return execute_portable_contract(payload, preflight=True, workspace_owner=x_workspace_owner)
 
 
-def execute_portable_contract(payload, *, preflight=False):
+def execute_portable_contract(payload, *, preflight=False, workspace_owner=""):
     try:
-        source = contract_runner.registered_dataset(payload.dataset)
+        source = portable_dataset(payload.dataset, workspace_owner)
         execute = (reconciliation.run if isinstance(payload.contract, reconciliation.ReconciliationContract)
                    else contract_runner.run)
-        options = {"preview_limit": payload.preview_limit, "preflight": preflight, "revision": payload.input_revision}
+        options = {"preview_limit": payload.preview_limit, "preflight": preflight, "revision": payload.input_revision,
+                   "capture_full_result": payload.capture_full_result}
         if payload.right_dataset is not None:
             if execute is not reconciliation.run:
                 raise HTTPException(422, "仅对账任务可以选择第二个数据库")
-            options["right_database"] = contract_runner.registered_dataset(payload.right_dataset)
+            options["right_database"] = portable_dataset(payload.right_dataset, workspace_owner)
         return execute(source, payload.contract, payload.candidate, contract_runner.DEFAULT_KNOWLEDGE,
                        **options)
     except LookupError as exc:
@@ -1477,6 +1570,114 @@ def business_attribution_run(payload: BusinessAttributionInput, actor=Depends(ow
         raise HTTPException(422, str(exc)) from exc
     except (OSError, duckdb.Error) as exc:
         raise HTTPException(503, "归因分析数据源暂不可用") from exc
+
+
+class DatasetAttributionSource(BaseModel):
+    dataset: str = Field(min_length=1, max_length=180)
+    schema_name: str = Field(min_length=1, max_length=256)
+    table: str = Field(min_length=1, max_length=256)
+    date_column: str = Field(min_length=1, max_length=256)
+    period: Literal["week", "month", "quarter"] = "month"
+
+
+class DatasetAttributionPeriods(DatasetAttributionSource):
+    before: date | None = None
+
+
+class AttributionFilter(BaseModel):
+    column: str = Field(min_length=1, max_length=256)
+    value: str | None = Field(max_length=512)
+
+
+class ScopedAttributionSource(DatasetAttributionSource):
+    filters: list[AttributionFilter] = Field(default_factory=list, max_length=4)
+
+
+class ScopedAttributionPeriods(ScopedAttributionSource):
+    before: date | None = None
+
+
+class DatasetAttributionValues(ScopedAttributionSource):
+    field: str = Field(min_length=1, max_length=256)
+    search: str = Field(default="", max_length=512)
+    baseline: date | None = None
+    comparison: date | None = None
+
+
+class DatasetAttributionInput(ScopedAttributionSource):
+    dimension: str = Field(min_length=1, max_length=256)
+    value_column: str | None = Field(default=None, min_length=1, max_length=256)
+    denominator_column: str | None = Field(default=None, min_length=1, max_length=256)
+    baseline: date
+    comparison: date
+
+
+@app.get("/v1/contract-runner/attribution/periods")
+def dataset_attribution_periods(query: Annotated[DatasetAttributionPeriods, Query()], actor=Depends(owner),
+                               x_workspace_owner: str = Header(default="", max_length=180)):
+    return read_attribution_periods(query, x_workspace_owner, ())
+
+
+@app.post("/v1/contract-runner/attribution/periods")
+def scoped_attribution_periods(payload: ScopedAttributionPeriods, actor=Depends(owner),
+                               x_workspace_owner: str = Header(default="", max_length=180)):
+    return read_attribution_periods(payload, x_workspace_owner, [(item.column, item.value) for item in payload.filters])
+
+
+def read_attribution_periods(query, workspace_owner, filters):
+    try:
+        source = portable_dataset(query.dataset, workspace_owner)
+        return business_attribution.dataset_periods(source, query.schema_name, query.table,
+                                                    query.date_column, query.period, query.before, filters=filters)
+    except LookupError as exc:
+        raise HTTPException(404, "找不到已登记的 DuckDB 数据集") from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except (OSError, duckdb.Error, OverflowError) as exc:
+        raise HTTPException(422, "无法读取日期字段的期间") from exc
+
+
+@app.post("/v1/contract-runner/attribution/filter-values")
+def attribution_filter_values(payload: DatasetAttributionValues, actor=Depends(owner),
+                              x_workspace_owner: str = Header(default="", max_length=180)):
+    try:
+        source = portable_dataset(payload.dataset, x_workspace_owner)
+        return business_attribution.dataset_filter_values(
+            source, payload.schema_name, payload.table, payload.date_column, payload.field, payload.period,
+            baseline=payload.baseline, comparison=payload.comparison, search=payload.search,
+            filters=[(item.column, item.value) for item in payload.filters],
+        )
+    except LookupError as exc:
+        raise HTTPException(404, "找不到已登记的 DuckDB 数据集") from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except (OSError, duckdb.Error, OverflowError) as exc:
+        raise HTTPException(422, "无法读取当前范围的筛选值") from exc
+
+
+@app.post("/v1/contract-runner/attribution")
+def dataset_attribution(payload: DatasetAttributionInput, actor=Depends(owner),
+                        x_workspace_owner: str = Header(default="", max_length=180)):
+    try:
+        source = portable_dataset(payload.dataset, x_workspace_owner)
+        revision = contract_runner.input_revision(source, payload, None)
+        capture = contract_runner.snapshot_receipt(source)
+        report = business_attribution.compare_dataset(
+            source, payload.schema_name, payload.table, payload.date_column, payload.dimension,
+            payload.baseline, payload.comparison, value_column=payload.value_column,
+            denominator_column=payload.denominator_column, period=payload.period,
+            filters=[(item.column, item.value) for item in payload.filters],
+        )
+        contract_runner.verify_revision(revision, source, payload, None)
+        return report | {"capture": capture, "input_revision": revision}
+    except LookupError as exc:
+        raise HTTPException(404, "找不到已登记的 DuckDB 数据集") from exc
+    except contract_runner.InputRevisionChanged as exc:
+        raise HTTPException(409, "分析期间数据集发生变化，请重试") from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except (OSError, duckdb.Error, OverflowError) as exc:
+        raise HTTPException(422, "无法读取分析数据，请检查数据集和指标类型") from exc
 
 
 app.mount("/", StaticFiles(directory=ROOT / "web", html=True, check_dir=False), name="workbench")

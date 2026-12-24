@@ -57,7 +57,7 @@ export class OpenSearchAdapter implements DataSourceAdapter {
     const opensearch = await loadOpenSearch();
     const client = new opensearch.Client(searchClientOptions(this.config));
     const mappings = await client.indices.getMapping({ index: searchIndexPattern(this.config) });
-    return searchMappingsToSchema(mappings as unknown);
+    return searchMappingsToSchema(mappings.body);
   }
 
   async previewTable(input: AdapterPreviewInput): Promise<TableResult> {
@@ -85,7 +85,7 @@ export class OpenSearchAdapter implements DataSourceAdapter {
       _source: columns.length > 0 ? columns : true,
       body: { query: { match_all: {} } }
     }, signal ? ({ signal } as never) : undefined);
-    return searchHitsToTableResult(result as unknown);
+    return searchHitsToTableResult(result.body);
   }
 }
 

@@ -157,36 +157,57 @@ export class LocalDataGateway implements DataGateway {
     const dataSource = this.metadataStore.dataSources.get(input);
     const adapter = this.createAdapter(dataSource, input.workspace_id);
     const resourcePolicy = dataSourcePolicy(dataSource);
-    const schema = await adapter.inspectSchema({ signal: input.signal });
+    const schema = await withTimeout(signal => adapter.inspectSchema({ signal }),
+      Math.min(this.policy.timeoutMs, resourcePolicy.timeoutMs ?? this.policy.timeoutMs), input.signal);
     const tableNames = allowedTableSet(input.table_names, resourcePolicy.tableAllowlist);
 
     return {
       datasource_id: input.datasource_id,
       dialect: sqlDialectForDataSourceType(dataSource.type),
-      tables: tableNames.size > 0 ? schema.tables.filter((table) => tableNames.has(table.name)) : schema.tables
+      tables: tableNames ? schema.tables.filter((table) => tableNames.has(table.name)) : schema.tables
     };
   }
 
   async previewTable(input: PreviewTableInput): Promise<TableResult> {
     throwIfAborted(input.signal);
     const dataSource = this.metadataStore.dataSources.get(input);
-    const adapter = this.createAdapter(dataSource);
+    const adapter = this.createAdapter(dataSource, input.workspace_id);
     const resourcePolicy = dataSourcePolicy(dataSource);
     assertTableAllowed(input.table, resourcePolicy);
     if (resourcePolicy.allowSample === false) {
       throw new Error(`SAMPLE_BLOCKED:${input.datasource_id}:${input.table}`);
     }
-    const result = await adapter.previewTable({
+    const limit = Math.min(
+      input.limit ?? Math.min(20, this.policy.defaultLimit),
+      this.policy.maxLimit,
+      resourcePolicy.maxRows ?? this.policy.maxLimit,
+      resourcePolicy.maxSampleRows ?? this.policy.maxLimit
+    );
+    const expected = input.expected_rows;
+    if (expected !== undefined && (!Number.isSafeInteger(expected) || expected < 0 || expected >= limit)) {
+      throw new Error(`SNAPSHOT_ROW_LIMIT:${limit}`);
+    }
+    const startedAt = Date.now();
+    const result = await withTimeout(signal => adapter.previewTable({
       table: input.table,
-      limit: Math.min(
-        input.limit ?? Math.min(20, this.policy.defaultLimit),
-        this.policy.maxLimit,
-        resourcePolicy.maxRows ?? this.policy.maxLimit,
-        resourcePolicy.maxSampleRows ?? this.policy.maxLimit
-      ),
-      signal: input.signal
+      limit: expected === undefined ? limit : expected + 1,
+      signal
+    }), Math.min(this.policy.timeoutMs, resourcePolicy.timeoutMs ?? this.policy.timeoutMs), input.signal);
+    const masked = maskTableResult(result, resourcePolicy.maskFields);
+    if (expected === undefined) return capRows(masked, limit);
+    const matched = result.rows.length === expected && result.row_count === expected;
+    const audit = this.metadataStore.sqlAuditLogs.create({
+      user_id: input.user_id,
+      id: randomUUID(),
+      datasource_id: input.datasource_id,
+      sql_text: `TABLE SNAPSHOT: ${input.table}`,
+      status: matched ? "succeeded" : "blocked",
+      ...(!matched ? { blocked_reason: "SNAPSHOT_ROW_COUNT_MISMATCH" } : {}),
+      row_count: result.rows.length,
+      elapsed_ms: Date.now() - startedAt,
     });
-    return maskTableResult(result, resourcePolicy.maskFields);
+    if (!matched) throw new Error(`SNAPSHOT_ROW_COUNT_MISMATCH:${expected}:${result.rows.length}`);
+    return { ...masked, audit_log_id: audit.id };
   }
 
   async runSqlReadonly(input: RunSqlReadonlyInput): Promise<SqlExecutionResult> {
@@ -213,7 +234,6 @@ export class LocalDataGateway implements DataGateway {
     }
 
     const resourcePolicy = dataSourcePolicy(dataSource);
-    assertSqlTablesAllowed(guard.normalized_sql, resourcePolicy);
     const limit = Math.min(
       input.limit ?? this.policy.defaultLimit,
       this.policy.maxLimit,
@@ -226,18 +246,19 @@ export class LocalDataGateway implements DataGateway {
     );
 
     try {
+      assertSqlTablesAllowed(guard.normalized_sql, resourcePolicy);
       const workspaceId = input.workspace_id ?? this.policy.workspaceId ?? "default";
       const adapter = this.createAdapter(dataSource, workspaceId);
       const result = await withTimeout(
-        adapter.runSqlReadonly({
+        signal => adapter.runSqlReadonly({
           sql: guard.normalized_sql,
           limit,
-          signal: input.signal
+          signal
         }),
         timeoutMs,
         input.signal
       );
-      const maskedResult = normalizeTableResult(maskTableResult(result, resourcePolicy.maskFields));
+      const maskedResult = normalizeTableResult(maskTableResult(capRows(result, limit), resourcePolicy.maskFields));
       const elapsedMs = Date.now() - startedAt;
       const audit = this.metadataStore.sqlAuditLogs.create({
         user_id: input.user_id,
@@ -291,7 +312,8 @@ export class LocalDataGateway implements DataGateway {
           id: auditLogId,
           datasource_id: input.datasource_id,
           sql_text: guard.normalized_sql,
-          status: isCancelled ? "canceled" : isTimeout ? "timeout" : "failed",
+          status: isCancelled ? "canceled" : isTimeout ? "timeout"
+            : error instanceof Error && error.message.startsWith("TABLE_NOT_ALLOWED:") ? "blocked" : "failed",
           blocked_reason: error instanceof Error ? error.message : "Unknown SQL execution error",
           elapsed_ms: elapsedMs,
           ...(input.run_id ? { run_id: input.run_id } : {})
@@ -433,12 +455,13 @@ const dataSourcePolicy = (dataSource: DataSourceRecord): DataSourceRuntimePolicy
   };
 };
 
-const allowedTableSet = (requestedTables: string[] | undefined, policyTables: string[]): Set<string> => {
+const allowedTableSet = (requestedTables: string[] | undefined, policyTables: string[]): Set<string> | undefined => {
   const requested = requestedTables ?? [];
   if (requested.length > 0 && policyTables.length > 0) {
     return new Set(requested.filter((table) => policyTables.includes(table)));
   }
-  return new Set(requested.length > 0 ? requested : policyTables);
+  const effective = requested.length > 0 ? requested : policyTables;
+  return effective.length ? new Set(effective) : undefined;
 };
 
 const assertTableAllowed = (table: string, policy: DataSourceRuntimePolicy): void => {
@@ -501,6 +524,11 @@ const normalizeTableResult = (result: TableResult): TableResult => ({
   rows: result.rows.map((row) => row.map(jsonSafeValue))
 });
 
+const capRows = (result: TableResult, limit: number): TableResult => {
+  const rows = result.rows.slice(0, limit);
+  return { ...result, rows, row_count: rows.length };
+};
+
 const jsonSafeValue = (value: unknown): unknown => {
   if (value === null || value === undefined) {
     return null;
@@ -555,24 +583,34 @@ const writeSqlResultCsv = (auditId: string, result: TableResult): string => {
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
 
 const withTimeout = async <T>(
-  promise: Promise<T>,
+  operation: (signal: AbortSignal) => Promise<T>,
   timeoutMs: number,
   signal?: AbortSignal | undefined
 ): Promise<T> => {
   throwIfAborted(signal);
+  const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let abortListener: (() => void) | undefined;
   try {
     const timeout = new Promise<T>((_, reject) => {
-      timer = setTimeout(() => reject(new Error("SQL_TIMEOUT")), timeoutMs);
+      timer = setTimeout(() => {
+        const error = new Error("SQL_TIMEOUT");
+        reject(error);
+        controller.abort(error);
+      }, timeoutMs);
     });
     const aborted = signal
       ? new Promise<T>((_, reject) => {
-          abortListener = () => reject(signal.reason instanceof Error ? signal.reason : new Error("RUN_CANCELLED"));
+          abortListener = () => {
+            const error = signal.reason instanceof Error ? signal.reason : new Error("RUN_CANCELLED");
+            reject(error);
+            controller.abort(error);
+          };
           signal.addEventListener("abort", abortListener, { once: true });
         })
       : undefined;
-    return await Promise.race(aborted ? [promise, timeout, aborted] : [promise, timeout]);
+    const work = operation(controller.signal);
+    return await Promise.race(aborted ? [work, timeout, aborted] : [work, timeout]);
   } finally {
     if (timer) {
       clearTimeout(timer);

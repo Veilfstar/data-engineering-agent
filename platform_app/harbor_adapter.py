@@ -19,13 +19,22 @@ from platform_app.experiments import (
 )
 from platform_app.free_models import BASE_URL, PRIMARY_CHAT, require_free_model
 from platform_app.harbor_contract import (
-    COHORT_OUTPUT_CHECK, DEFERRED_REVENUE_CHECK, INVENTORY_SALES_RECONCILIATION, LEDGER_OUTPUT_CHECK,
+    COHORT_OUTPUT_CHECK, DBT_BINDING_FAILURES, DBT_MISSING_PREREQUISITES, DBT_NULL_CONTRACT_CHECK,
+    DBT_REPAIR_INPUTS, DEFERRED_REVENUE_CHECK,
+    INVENTORY_SALES_RECONCILIATION, LEDGER_OUTPUT_CHECK,
     LIFECYCLE_OUTPUT_CHECK, LOCAL_DBT_DEPENDENCY, PAYMENT_ANALYTICS_CHECK, PROMOTION_CSV_EXPORT, PROMOTION_SCOPE_CHECK,
+    PUBLIC_DBT_METADATA,
     bind_promotion_source_refs, promotion_source_manifest,
     SUPPLIER_SCORE_CHECK, WAREHOUSE_INVENTORY_CHECK, checks_source_exclusion,
-    cohort_output_columns, dbt_build_args,
-    declared_dbt_nodes, declared_project_files, declares_inventory_sales_reconciliation, missing_dbt_nodes,
-    missing_source_filters, normalize_new_product_months, preserve_order_population, restore_customer_snapshot_source, restore_source_exclusion,
+    apply_null_rules, cohort_output_columns, compact_dbt_diagnostics, dbt_build_args, dbt_delivery_issues,
+    dbt_diagnostic_category, dbt_infrastructure_issue,
+    dbt_target_selection,
+    declared_dbt_nodes, declared_null_rules, declared_project_files, declares_inventory_sales_reconciliation, delivered_sql_after_truncation,
+    qualify_ambiguous_order_column, rebind_missing_unnest_alias, relevant_duckdb_relations,
+    repair_public_source_calls, select_snapshot_strategy, snapshot_input_ref,
+    fill_receivables_payment_count, missing_source_filters, preserve_order_population,
+    finding_recheck_outcome, local_validation_outcome, repair_prompt_sections, repair_recheck_decision,
+    requires_preserved_source_filters, restore_customer_snapshot_source, restore_preserved_source_filters, restore_source_exclusion,
     bind_standalone_source_refs, preserve_zero_sales_stockout, restore_wishlist_reference, source_filter_contract,
     normalize_customer_lifecycle_sources, standalone_duckdb_profile, standalone_duckdb_sources, STANDALONE_DUCKDB_SETUP,
     typed_source_manifest, workforce_model_batches,
@@ -39,7 +48,6 @@ STANDALONE_PROJECT = "/app/dbt_project"
 DATABASE = "/app/database/retail.duckdb"
 WISHLIST_MODEL = "dbt_models_duckdb/models/intermediate/digital/int_session_product_interest.sql"
 CUSTOMER_SNAPSHOT = "dbt_models_duckdb/snapshots/customer_snapshot.sql"
-PRODUCT_VELOCITY = "dbt_models_duckdb/models/marts/product_sales_velocity.sql"
 DEEPSEEK_MODEL = "deepseek-flash"
 DEEPSEEK_URL = "https://api.deepseek.com"
 PROMOTION_MODEL = 'dbt_project/models/promo_lift_analysis.sql'
@@ -234,7 +242,7 @@ class DatusHarborAgent(BaseAgent):
         purchase_cohorts = "contract" in features and required_nodes == ["cohort_retention", "cohort_revenue", "cohort_summary"]
         repair_customer_ltv = required_nodes == ["dim_customers"] and "Find and fix the `dim_customers` model" in instruction
         shared_source_check = checks_source_exclusion(instruction)
-        product_velocity = f"/app/{PRODUCT_VELOCITY}" in targets
+        null_rules = declared_null_rules(instruction, targets) if "contract" in features else {}
         metadata["shared_source_exclusion_check"] = shared_source_check
         if required_nodes:
             notes.append("Required model and snapshot names from the public task: " + ", ".join(required_nodes))
@@ -276,6 +284,8 @@ print(json.dumps(results))
         before = {}
         source_filters = {}
         wishlist_source = False
+        snapshot_inputs = {}
+        public_metadata = {}
 
         async def inspect_context():
             nonlocal wishlist_source
@@ -602,6 +612,24 @@ print(json.dumps(matches))
             has_contract = "contract" in features
             has_customer_snapshot = f"/app/{CUSTOMER_SNAPSHOT}" in targets
             before.update(await target_context(has_contract or shared_source_check or has_customer_snapshot))
+            if has_contract and targets:
+                snapshot_inputs.update({
+                    path: ref for path, item in before.items() if "/snapshots/" in path
+                    and (ref := snapshot_input_ref(item.get("starter", "")))
+                })
+                metadata_project = STANDALONE_PROJECT if STANDALONE_PROJECT in instruction else PROJECT
+                probe = await environment.exec(shlex.join([
+                    f"{self.runtime}/.venv/bin/python", "-c", PUBLIC_DBT_METADATA, metadata_project, DATABASE,
+                    json.dumps(sorted({ref.casefold() for ref in snapshot_inputs.values()})),
+                ]), cwd="/app", timeout_sec=30)
+                metadata["public_dbt_metadata_exit_code"] = probe.return_code
+                if probe.return_code == 0:
+                    public_metadata.update(json.loads(probe.stdout))
+                    notes.append("Use the exact source names in the dbt declarations and verify referenced columns in DuckDB.")
+                    for path, ref in snapshot_inputs.items():
+                        if columns := public_metadata["snapshot_columns"].get(ref.casefold()):
+                            notes.append(f"Snapshot {path} has verified input ref('{ref}') with columns "
+                                         f"{json.dumps(columns)}. Choose change tracking that this input supports.")
             if churn_cohorts:
                 notes.append("Use the existing DuckDB project, default schema main, and all five named deliverables "
                              "in the delivery checklist. Reuse the four stg_analytics__/stg_customer__ views via ref(). "
@@ -694,9 +722,9 @@ print(json.dumps(matches))
                              "cancelled orders using that flag in the order aggregate, preserving the customer "
                              "LEFT JOIN and output columns. Save the focused edit before optional profiling.")
             if before:
-                public_files = before if has_contract else {
+                public_files = {
                     name: {key: value for key, value in item.items()
-                           if key != "starter" or name == CUSTOMER_SNAPSHOT}
+                           if key != "sha256" and (key != "starter" or has_contract or name == CUSTOMER_SNAPSHOT)}
                     for name, item in before.items()
                 }
                 notes.append("DuckDB task paths relative to /app and any short public starter files: " +
@@ -736,7 +764,7 @@ print(json.dumps(matches))
                     "declared dimension before optional data profiling. "
                     "The runner will materialize the snapshot and its dependent dimension."
                 )
-            if f"/app/{WISHLIST_MODEL}" in targets:
+            if not public_metadata and f"/app/{WISHLIST_MODEL}" in targets:
                 probe = """
 import sys
 from pathlib import Path
@@ -762,7 +790,7 @@ with duckdb.connect('/app/database/retail.duckdb', read_only=True,
                     notes.append("The project has no stg_digital__wishlists node. For wishlist ownership, "
                                  "use the declared dbt source source('digital', 'WISHLISTS'), which has "
                                  "wishlist_id and customer_id. Keep using the existing wishlist-items staging model.")
-            if "ontology" not in features or workforce_batches:
+            if "ontology" not in features or workforce_batches or standalone_sources:
                 return
             expression = (
                 "import duckdb,json; "
@@ -778,8 +806,14 @@ with duckdb.connect('/app/database/retail.duckdb', read_only=True,
             relations = json.loads(catalog.stdout)
             if not relations:
                 raise RuntimeError("The Retail source catalog is empty")
-            notes.append("Retail source relations discovered in DuckDB: " + json.dumps(relations))
-            notes.append("Retail warehouse entity grain: one RAW_WMS.WAREHOUSES row per WAREHOUSE_ID.")
+            relevant = relevant_duckdb_relations(instruction, relations)
+            metadata["public_catalog_relations"] = len(relevant)
+            if relevant:
+                notes.append("Verified DuckDB relations mentioned by this task: " + json.dumps(relevant))
+            else:
+                notes.append("For source discovery, inspect only the dbt models and source declarations named by the task.")
+            if any(schema.casefold() == "raw_wms" and table.casefold() == "warehouses" for schema, table in relevant):
+                notes.append("Retail warehouse entity grain: one RAW_WMS.WAREHOUSES row per WAREHOUSE_ID.")
 
         resume_prediction = None
 
@@ -811,9 +845,9 @@ with duckdb.connect('/app/database/retail.duckdb', read_only=True,
                 additions.append("Reviewed Retail practice: reuse source definitions and verify the selected dbt target with its locked dependencies.")
             if "contract" in features:
                 additions.append("Follow the dbt output contract. The runner will parse the stated project path.")
-            if product_velocity:
-                additions.append("In the final product velocity output, first_month_units, last_month_units and "
-                                 "month_velocity_change must all be NULL when months_active is below two.")
+            if null_rules:
+                additions.append("Keep these explicit output NULL conditions with their original field names: "
+                                 + json.dumps(null_rules))
             request = "\n\n".join([instruction, *additions])
             launcher = [f"{self.runtime}/.venv/bin/python", "/tmp/harbor-deepseek.py"] if direct else []
             session = ["--resume", f"chat_session_{uuid4().hex}"] if direct else []
@@ -1012,7 +1046,14 @@ sys.exit(1)
                     delivered = await target_context(False)
                     missing_delivery = [name for name, item in before.items() if name.endswith(".sql")
                                         and item.get("sha256") == delivered.get(name, {}).get("sha256")]
-                if truncation.return_code == 0 or missing_delivery:
+                truncated = truncation.return_code == 0
+                if truncated and targets and required_nodes and "contract" in features and not missing_delivery:
+                    delivered = await target_context(False)
+                    if delivered_sql_after_truncation(targets, before, delivered):
+                        metadata["truncated_output_validate_first"] = {"exit_code": result.return_code}
+                        metadata["exit_code"] = result.return_code
+                        return
+                if truncated or missing_delivery:
                     metadata["output_continuation"] = {"max_steps": HARBOR_CONTINUATION_STEPS,
                                                        "initial_exit_code": result.return_code,
                                                        "missing_delivery": missing_delivery}
@@ -1062,12 +1103,14 @@ print(json.dumps({'before_sha256': before, 'after_sha256': hashlib.sha256(data).
                                  and path.endswith(".sql")]
             capture = [*source_filters, *([WISHLIST_MODEL] if wishlist_source else []),
                        *([CUSTOMER_SNAPSHOT] if snapshot_columns else []),
-                       *([PRODUCT_VELOCITY] if product_velocity else []), *standalone_models]
+                       *standalone_models]
             lifecycle_staging = "dbt_models_duckdb/models/staging/customer/stg_customer__lifecycle_events.sql"
             if lifecycle_journey:
                 capture.append(lifecycle_staging)
             if promotional_lift:
                 capture.append(PROMOTION_MODEL)
+            if receivables_aging:
+                capture.append(RECEIVABLES_MODEL)
             after = await target_context(bool(capture), capture)
             if promotional_lift and (promo := after.get(PROMOTION_MODEL, {})).get('starter'):
                 candidate = promo['starter']
@@ -1109,6 +1152,8 @@ print(json.dumps({'before_sha256': before, 'after_sha256': hashlib.sha256(data).
                 actual = source_filter_contract(amended)
                 missing = missing_source_filters(expected, actual) if actual is not None else {}
                 restored = restore_source_exclusion(instruction, amended, expected, missing)
+                if restored == amended and missing:
+                    restored = restore_preserved_source_filters(instruction, amended, expected)
                 applied = await write_candidate(name, after[name]["sha256"], restored) if restored != candidate else None
                 if actual is None:
                     unchecked.append(name)
@@ -1133,13 +1178,35 @@ print(json.dumps({'before_sha256': before, 'after_sha256': hashlib.sha256(data).
                     applied = await write_candidate(CUSTOMER_SNAPSHOT, item["sha256"], restored)
                     if applied:
                         metadata["snapshot_source_repair"] = applied
-            if product_velocity and (item := after.get(PRODUCT_VELOCITY, {})).get("starter"):
+            contract_paths = set(null_rules) | set(snapshot_inputs)
+            if public_metadata:
+                contract_paths.update(path.removeprefix("/app/") for path in targets if path.endswith(".sql"))
+            current_files = await target_context(True, sorted(contract_paths)) if contract_paths else {}
+            candidate_models = set(public_metadata.get("models", []))
+            candidate_models.update(Path(path).stem for path, item in current_files.items()
+                                    if item["exists"] and "/models/" in path)
+            for name in sorted(contract_paths):
+                item = current_files.get(name, {})
+                if candidate := item.get("starter"):
+                    amended, bindings = repair_public_source_calls(
+                        candidate, public_metadata.get("sources", []), candidate_models,
+                    )
+                    ref = snapshot_inputs.get(name)
+                    strategy = select_snapshot_strategy(
+                        instruction, amended, ref,
+                        public_metadata.get("snapshot_columns", {}).get(ref.casefold(), []) if ref else [],
+                    )
+                    repaired, fields = apply_null_rules(strategy, null_rules.get(name, {})) if name in null_rules else (strategy, [])
+                    if repaired != candidate and (applied := await write_candidate(name, item["sha256"], repaired)):
+                        metadata.setdefault("local_contract_repairs", {})[name] = {
+                            "null_fields": fields, "source_bindings": bindings,
+                            "snapshot_strategy_changed": strategy != amended, **applied,
+                        }
+            if receivables_aging and (item := after.get(RECEIVABLES_MODEL, {})).get("starter"):
                 candidate = item["starter"]
-                restored = normalize_new_product_months(instruction, candidate)
-                if restored != candidate:
-                    applied = await write_candidate(PRODUCT_VELOCITY, item["sha256"], restored)
-                    if applied:
-                        metadata["product_month_output_repair"] = applied
+                repaired = fill_receivables_payment_count(instruction, candidate)
+                if repaired != candidate and (applied := await write_candidate(RECEIVABLES_MODEL, item["sha256"], repaired)):
+                    metadata["local_receivables_count_repair"] = applied
             project = STANDALONE_PROJECT if STANDALONE_PROJECT in instruction else PROJECT
             profiles = project
             command = ""
@@ -1162,7 +1229,13 @@ print(json.dumps({'before_sha256': before, 'after_sha256': hashlib.sha256(data).
             metadata["dbt_parse_exit_code"] = validation.return_code
             metadata.pop("missing_dbt_nodes", None)
             metadata.pop("dbt_build_exit_code", None)
+            metadata.pop("dbt_manifest_check_exit_code", None)
+            metadata.pop("dbt_resolved_selectors", None)
+            metadata.pop("null_contract_check_exit_code", None)
+            metadata.pop("null_contract_incomplete", None)
+            metadata.pop("null_contract_checks", None)
             metadata["required_dbt_nodes"] = required_nodes
+            selectors = {}
             if required_nodes and validation.return_code == 0:
                 # Read just the node identities. The full manifest may be several megabytes.
                 program = (
@@ -1170,7 +1243,7 @@ print(json.dumps({'before_sha256': before, 'after_sha256': hashlib.sha256(data).
                     "required=set(json.loads(sys.argv[1])); "
                     "nodes=json.loads(Path('/tmp/data-agent-dbt-parse/manifest.json').read_text())['nodes']; "
                     "print(json.dumps({'nodes': {k: {field: n.get(field) for field in "
-                    "('resource_type','name','alias')} for k,n in nodes.items() "
+                    "('resource_type','name','alias','fqn')} for k,n in nodes.items() "
                     "if n.get('resource_type') in ('model','snapshot') "
                     "and required.intersection((n.get('name'), n.get('alias')))}}))"
                 )
@@ -1180,15 +1253,86 @@ print(json.dumps({'before_sha256': before, 'after_sha256': hashlib.sha256(data).
                 )
                 metadata["dbt_manifest_check_exit_code"] = parsed.return_code
                 if parsed.return_code == 0:
-                    metadata["missing_dbt_nodes"] = missing_dbt_nodes(required_nodes, json.loads(parsed.stdout))
+                    selectors = dbt_target_selection(required_nodes, json.loads(parsed.stdout))
+                    metadata["missing_dbt_nodes"] = sorted(set(required_nodes) - selectors.keys())
+                    metadata["dbt_resolved_selectors"] = selectors
+            issues = dbt_delivery_issues(targets, after, metadata.get("missing_dbt_nodes"))
+            metadata["dbt_delivery_issues"] = issues
             build_log = self.environment_logs_dir / 'dbt-build.log'
-            if (project == PROJECT or standalone_sources or promotional_lift or customer_tiering) and required_nodes and metadata.get("missing_dbt_nodes") == []:
-                build = await environment.exec(
-                    shlex.join(dbt_build_args(project, profiles, required_nodes))
-                    + f" > {shlex.quote(str(build_log))} 2>&1",
-                    cwd="/app", timeout_sec=240,
-                )
-                metadata["dbt_build_exit_code"] = build.return_code
+            build_supported = (project == PROJECT or standalone_sources or promotional_lift
+                               or customer_tiering or "contract" in features)
+            if build_supported and required_nodes and metadata.get("missing_dbt_nodes") == []:
+                selected = list(dict.fromkeys(selectors.values()))
+                if "contract" in features:
+                    dependencies = await environment.exec(shlex.join([
+                        f"{self.runtime}/.venv/bin/python", "-c", DBT_MISSING_PREREQUISITES,
+                        "/tmp/data-agent-dbt-parse/manifest.json", DATABASE, json.dumps(selected), "12",
+                    ]), cwd="/app", timeout_sec=25)
+                    if dependencies.return_code == 0:
+                        missing = json.loads(dependencies.stdout)
+                        selected.extend(item for item in missing["selectors"] if item not in selected)
+                        metadata["dbt_missing_prerequisites"] = missing
+                # A failed build can leave its previous run_results intact. Start each
+                # build with a fresh receipt so repairs never use a different attempt.
+                build_cmd = ("rm -f /tmp/data-agent-dbt-build/run_results.json && "
+                             + shlex.join(dbt_build_args(project, profiles, selected))
+                             + f" > {shlex.quote(str(build_log))} 2>&1")
+                for iteration in range(3):
+                    build = await environment.exec(build_cmd, cwd="/app", timeout_sec=240)
+                    metadata["dbt_build_exit_code"] = build.return_code
+                    if (build.return_code == 0 or iteration == 2 or "contract" not in features or not targets
+                            or len(metadata.get("local_binding_repairs", [])) == 2):
+                        break
+                    failures = await environment.exec(shlex.join([
+                        f"{self.runtime}/.venv/bin/python", "-c", DBT_BINDING_FAILURES, project, json.dumps(targets),
+                    ]), cwd="/app", timeout_sec=15)
+                    if failures.return_code or not (bindings := json.loads(failures.stdout)):
+                        break
+                    candidates = await target_context(True, bindings)
+                    applied_repairs = {}
+                    for name, diagnostic in bindings.items():
+                        item = candidates.get(name, {})
+                        if not (sql := item.get("starter")):
+                            continue
+                        repaired = qualify_ambiguous_order_column(sql, diagnostic)
+                        if repaired == sql:
+                            repaired = rebind_missing_unnest_alias(sql, diagnostic)
+                        if repaired != sql and (applied := await write_candidate(name, item["sha256"], repaired)):
+                            applied_repairs[name] = applied
+                    if not applied_repairs:
+                        break
+                    previous_log = build_log.with_name(f"dbt-build-before-binding-{iteration + 1}.log")
+                    saved = await environment.exec(shlex.join(["cp", str(build_log), str(previous_log)]),
+                                                   cwd="/app", timeout_sec=15)
+                    if saved.return_code:
+                        raise RuntimeError("Could not preserve the pre-repair dbt build log")
+                    metadata.setdefault("local_binding_repairs", []).append(applied_repairs)
+            null_contract_log = self.environment_logs_dir / "explicit-output-contracts.log"
+            null_violations = {}
+            if null_rules and metadata.get("dbt_build_exit_code") == 0:
+                relative_project = project.removeprefix("/app/") + "/"
+                checked_rules = {"/app/" + name: rules for name, rules in null_rules.items()
+                                 if name.startswith(relative_project)}
+                metadata["null_contract_incomplete"] = True
+                checked = await environment.exec(shlex.join([
+                    f"{self.runtime}/.venv/bin/python", "-c", DBT_NULL_CONTRACT_CHECK,
+                    "/tmp/data-agent-dbt-build/manifest.json", DATABASE, project,
+                    json.dumps(checked_rules),
+                ]) + f" > {shlex.quote(str(null_contract_log))} 2>&1", cwd="/app", timeout_sec=45)
+                metadata["null_contract_check_exit_code"] = checked.return_code
+                if checked.return_code == 0:
+                    output = await environment.exec(shlex.join(["cat", str(null_contract_log)]), cwd="/app", timeout_sec=15)
+                    if output.return_code == 0:
+                        null_checked = json.loads(output.stdout)
+                        metadata["null_contract_checks"] = null_checked
+                        metadata["null_contract_incomplete"] = (
+                            set(null_checked) != set(checked_rules) or any(
+                                item["unchecked"] for item in null_checked.values()
+                            )
+                        )
+                        null_violations = {path: item["violations"] for path, item in null_checked.items()
+                                           if any(item["violations"].values())}
+            probe_exits = {}
             receivables_log = self.environment_logs_dir / 'receivables-payment-count.log'
             receivables_failed = False
             if receivables_aging and metadata.get('dbt_build_exit_code') == 0:
@@ -1201,6 +1345,7 @@ print(json.dumps({'before_sha256': before, 'after_sha256': hashlib.sha256(data).
                     shlex.join([f'{self.runtime}/.venv/bin/python', '-c', probe, DATABASE]), cwd='/app', timeout_sec=30,
                 )
                 await environment.exec(f'printf %s {shlex.quote(result.stdout or result.stderr)} > {shlex.quote(str(receivables_log))}')
+                probe_exits[receivables_log] = result.return_code
                 if result.return_code == 0:
                     metadata['receivables_payment_counts'] = json.loads(result.stdout)
                     receivables_failed = any(metadata['receivables_payment_counts'].values())
@@ -1211,11 +1356,15 @@ print(json.dumps({'before_sha256': before, 'after_sha256': hashlib.sha256(data).
                     f"{self.runtime}/.venv/bin/python", "-c", PROMOTION_CSV_EXPORT, DATABASE, '/app/promo_lift_results.csv',
                 ]), cwd="/app", timeout_sec=45)
                 metadata["promotion_csv_export"] = {"exit_code": exported.return_code}
+                export_log = self.environment_logs_dir / "promotion-csv-export.log"
+                await environment.exec(f"printf %s {shlex.quote(exported.stdout or exported.stderr)} > {shlex.quote(str(export_log))}")
+                probe_exits[export_log] = exported.return_code
                 if not exported.return_code:
                     metadata["promotion_csv_export"].update(json.loads(exported.stdout))
                 scope_checked = await environment.exec(shlex.join([
                     f"{self.runtime}/.venv/bin/python", "-c", PROMOTION_SCOPE_CHECK, DATABASE,
                 ]) + f" > {shlex.quote(str(promotion_log))} 2>&1", cwd="/app", timeout_sec=30)
+                probe_exits[promotion_log] = scope_checked.return_code
                 if not scope_checked.return_code:
                     scope_output = await environment.exec(shlex.join(['cat', str(promotion_log)]), cwd='/app', timeout_sec=15)
                     metadata['promotion_scope_check'] = json.loads(scope_output.stdout)
@@ -1229,6 +1378,7 @@ print(json.dumps({'before_sha256': before, 'after_sha256': hashlib.sha256(data).
                     f"{self.runtime}/.venv/bin/python", "-c", INVENTORY_SALES_RECONCILIATION, DATABASE,
                 ]) + f" > {shlex.quote(str(reconciliation_log))} 2>&1", cwd="/app", timeout_sec=45)
                 reconciliation = {"exit_code": checked.return_code}
+                probe_exits[reconciliation_log] = checked.return_code
                 metadata.setdefault("inventory_sales_reconciliation", []).append(reconciliation)
                 if not checked.return_code:
                     result = await environment.exec(shlex.join(["cat", str(reconciliation_log)]), cwd="/app", timeout_sec=15)
@@ -1249,6 +1399,7 @@ print(json.dumps({'before_sha256': before, 'after_sha256': hashlib.sha256(data).
                     if output.return_code:
                         raise RuntimeError("Could not read the cohort output check")
                     result.update(json.loads(output.stdout))
+                probe_exits[cohort_log] = checked.return_code
                 cohort_failed = any(result.values())
                 metadata.setdefault("cohort_output_check", []).append({**result, "passed": not cohort_failed})
 
@@ -1264,6 +1415,7 @@ print(json.dumps({'before_sha256': before, 'after_sha256': hashlib.sha256(data).
                     if output.return_code:
                         raise RuntimeError("Could not read the ledger output check")
                     result.update(json.loads(output.stdout))
+                probe_exits[ledger_log] = checked.return_code
                 ledger_failed = any(result.values())
                 metadata.setdefault("ledger_output_check", []).append({**result, "passed": not ledger_failed})
 
@@ -1279,6 +1431,7 @@ print(json.dumps({'before_sha256': before, 'after_sha256': hashlib.sha256(data).
                     if output.return_code:
                         raise RuntimeError("Could not read the lifecycle output check")
                     result.update(json.loads(output.stdout))
+                probe_exits[lifecycle_log] = checked.return_code
                 lifecycle_failed = any(result.values())
                 metadata.setdefault("lifecycle_output_check", []).append({**result, "passed": not lifecycle_failed})
 
@@ -1294,6 +1447,7 @@ print(json.dumps({'before_sha256': before, 'after_sha256': hashlib.sha256(data).
                     if output.return_code:
                         raise RuntimeError("Could not read the deferred revenue output check")
                     result.update(json.loads(output.stdout))
+                probe_exits[deferred_log] = checked.return_code
                 deferred_failed = any(result.values())
                 metadata.setdefault("deferred_revenue_check", []).append({**result, "passed": not deferred_failed})
 
@@ -1309,6 +1463,7 @@ print(json.dumps({'before_sha256': before, 'after_sha256': hashlib.sha256(data).
                     if output.return_code:
                         raise RuntimeError("Could not read the warehouse inventory output check")
                     result.update(json.loads(output.stdout))
+                probe_exits[warehouse_log] = checked.return_code
                 warehouse_failed = any(result.values())
                 metadata.setdefault("warehouse_inventory_check", []).append({**result, "passed": not warehouse_failed})
 
@@ -1324,6 +1479,7 @@ print(json.dumps({'before_sha256': before, 'after_sha256': hashlib.sha256(data).
                     if output.return_code:
                         raise RuntimeError("Could not read the payment analytics output check")
                     result.update(json.loads(output.stdout))
+                probe_exits[payment_log] = checked.return_code
                 payment_failed = any(result.values())
                 metadata.setdefault("payment_analytics_check", []).append({**result, "passed": not payment_failed})
 
@@ -1339,79 +1495,157 @@ print(json.dumps({'before_sha256': before, 'after_sha256': hashlib.sha256(data).
                     if output.return_code:
                         raise RuntimeError("Could not read the supplier output check")
                     result.update(json.loads(output.stdout))
+                probe_exits[supplier_log] = checked.return_code
                 supplier_failed = any(result.values())
                 metadata.setdefault("supplier_score_check", []).append({**result, "passed": not supplier_failed})
 
-            if not (standalone_sources or promotional_lift or customer_tiering or cohort_columns or purchase_cohorts or lifecycle_journey or deferred_revenue or payment_analytics or receivables_aging or order_intervals or coupon_effectiveness or rfm_segmentation or three_way_matching or churn_cohorts or workforce_batches) or not resume_prediction or recheck or ("output_continuation" in metadata and not (coupon_effectiveness or rfm_segmentation or three_way_matching or churn_cohorts)):
-                return
-            guidance = "Use exact column names supplied for the sources. "
-            if validation.return_code:
-                log = self.environment_logs_dir / 'dbt-parse.log'
-            elif metadata.get("dbt_build_exit_code"):
-                log = build_log
-            elif cohort_failed:
-                log = cohort_log
-                guidance = ("Check the exact output columns and cohort counts against distinct signup customers. "
-                            "For cumulative discrepancies, count distinct customers over offsets 0 through N. "
-                            "If early churn differs, check for valid orders before signup month or after month zero. ")
-            elif ledger_failed:
-                log = ledger_log
-                guidance = ("Check source inclusion, signed amounts, and tie-breaking by transaction ID within each date. "
-                            "Quantize each signed transaction to cents before the balance window. Recompute streaks "
-                            "with the most recent opposite-type sequence. Carry the final ledger row into both reports. ")
-            elif lifecycle_failed:
-                log = lifecycle_log
-                guidance = "Reconcile customer grain, the global reference date, stage order and score normalization. "
-            elif deferred_failed:
-                log = deferred_log
-                guidance = "Reconcile the calendar coverage, inclusive overlap days and the remaining balance after cent rounding. "
-            elif warehouse_failed:
-                log = warehouse_log
-                guidance = ("Exclude warehouses with no positive stock. Compute MAX on the original positive inventory "
-                            "line values before any variant aggregation, and check the reported aliases. ")
-            elif payment_failed:
-                log = payment_log
-                guidance = ("Count payments after filtering by distinct eligible order IDs. "
-                            "Check provider partitions, rank direction and reliability weighting. ")
-            elif supplier_failed:
-                log = supplier_log
-                guidance = ("Calculate both mart cost totals only from int_po_cost_performance grouped by supplier_id. "
-                            "Apply the cost score formula with a zero-percent fallback for missing cost variance. Recompute the composite. ")
-            elif promotion_failed:
-                log = promotion_log
-                guidance = ("Only expand brand mappings without a product ID; reuse the same scope in baseline and product counts. "
-                            "Use ORDERS.ORDERED_AT as the historical order date, never ORDER_LINES.CREATED_AT. ")
-            elif receivables_failed:
-                log = receivables_log
-                guidance = "Coalesce payment_count to zero after the invoice left join; preserve both nullable payment dates. "
-            elif check_inventory_sales and metadata.get("inventory_sales_reconciliation") and not metadata["inventory_sales_reconciliation"][-1]["passed"]:
-                log = reconciliation_log
-                guidance = ("Fix sales at order-line grain. Sum each line's quantity_ordered and preserve SKU and "
-                            "warehouse attribution through the variant and inventory relations. "
-                            "Constrain fulfilled orders at date grain. Preserve the other model calculations. ")
-            else:
-                return
-            diagnostics = await environment.exec(
-                f"tail -n 25 {shlex.quote(str(log))}", cwd="/app", timeout_sec=15,
+            resume_allowed = ("contract" in features and resume_prediction and not recheck
+                              and ("output_continuation" not in metadata or
+                                   coupon_effectiveness or rfm_segmentation or three_way_matching or churn_cohorts))
+            phase_name = "after_model_repair" if recheck else "initial_validation"
+            candidates = []
+
+            def add(phase, guidance, *, log=None, category=None, details="", files=(), nodes=()):
+                finding = {"phase": phase, "attempt": phase_name, "action": "observed",
+                           "files": sorted(files), "check_id": log.name if log else category}
+                if category:
+                    finding["category"] = category
+                if nodes:
+                    finding["nodes"] = nodes
+                candidates.append((finding, guidance, details, log))
+
+            parse_failed = bool(validation.return_code)
+            if parse_failed:
+                add("parse", "Repair the dbt parsing problem.", log=self.environment_logs_dir / "dbt-parse.log")
+            if issues["missing_nodes"] or (issues["missing_files"] and metadata.get("dbt_build_exit_code") != 0):
+                add("delivery", "Save the missing deliverables at their declared paths.", category="MISSING_DELIVERABLE",
+                    details=json.dumps(issues, ensure_ascii=False), files=issues["missing_files"], nodes=issues["missing_nodes"])
+            if metadata.get("dbt_build_exit_code"):
+                add("build", "Fix the dbt build errors in the affected files.", log=build_log)
+            if regressions and requires_preserved_source_filters(instruction):
+                add("output", "Restore the required starter source filters.", category="SOURCE_FILTER_DRIFT",
+                    details=json.dumps(regressions, ensure_ascii=False), files=regressions)
+            if null_violations:
+                add("output", "Apply the explicit output NULL conditions with violations.",
+                    log=null_contract_log, files=null_violations)
+            output_checks = (
+                (cohort_failed, cohort_log, "Verify cohort counts against distinct signups and the required offsets."),
+                (ledger_failed, ledger_log, "Verify signed amounts, tie-breaking, balances and streaks."),
+                (lifecycle_failed, lifecycle_log, "Reconcile customer grain, dates, stage order and scores."),
+                (deferred_failed, deferred_log, "Reconcile calendar coverage, inclusive days and rounding."),
+                (warehouse_failed, warehouse_log, "Check positive stock scope, inventory grain and reported aliases."),
+                (payment_failed, payment_log, "Check eligible orders, provider partitions, ranks and weights."),
+                (supplier_failed, supplier_log, "Check supplier cost totals, variance fallback and composite score."),
+                (promotion_failed, promotion_log, "Check product versus brand scope and historical order dates."),
+                (receivables_failed, receivables_log, "Check payment count defaults and keep payment dates nullable."),
+                (metadata.get("dbt_build_exit_code") == 0 and bool(metadata.get("inventory_sales_reconciliation"))
+                 and not metadata["inventory_sales_reconciliation"][-1]["passed"], reconciliation_log,
+                 "Reconcile sales at order-line grain with SKU, warehouse and fulfillment dates."),
             )
-            if diagnostics.return_code or not diagnostics.stdout.strip():
-                return
-            saved = await environment.exec(shlex.join(["cp", str(log), str(log.with_name(f"initial-{log.name}"))]),
-                                           cwd="/app", timeout_sec=15)
-            if saved.return_code:
-                raise RuntimeError("Could not preserve the initial dbt diagnostics")
+            for failed, probe_log, guidance in output_checks:
+                if failed or probe_exits.get(probe_log):
+                    add("output", guidance, log=probe_log)
+            if promotional_lift and metadata.get("dbt_build_exit_code") == 0 and probe_exits.get(export_log):
+                add("output", "Inspect the failed report export.", log=export_log)
+            if metadata.get("null_contract_check_exit_code"):
+                add("output", "Inspect the output validation error.", log=null_contract_log)
+            elif metadata.get("null_contract_incomplete"):
+                add("output", "", category="VALIDATION_EVIDENCE_INCOMPLETE")
+                candidates[-1][0]["action"] = "evidence_incomplete"
+
+            observed = []
+            infrastructure_failure = None
+            for finding, guidance, details, log in candidates:
+                phase = finding["phase"]
+                if log == build_log and targets:
+                    scoped = await environment.exec(shlex.join([
+                        f"{self.runtime}/.venv/bin/python", "-c", DBT_BINDING_FAILURES,
+                        project, json.dumps(targets), "all",
+                    ]), cwd="/app", timeout_sec=15)
+                    if scoped.return_code == 0:
+                        failed_files = json.loads(scoped.stdout)
+                        finding["files"] = sorted(failed_files)
+                        finding["file_categories"] = {
+                            path: dbt_diagnostic_category(reason, "build") for path, reason in failed_files.items()
+                        }
+                        if failed_files:
+                            guidance += " Affected files: " + ", ".join(sorted(failed_files)) + "."
+                if log:
+                    diagnostics = await environment.exec(
+                        f"tail -n 60 {shlex.quote(str(log))}", cwd="/app", timeout_sec=15,
+                    )
+                    details = diagnostics.stdout if not diagnostics.return_code else ""
+                    category = dbt_diagnostic_category(details, phase)
+                    finding.update(category=category, evidence=log.name)
+                    if failure := dbt_infrastructure_issue(details):
+                        infrastructure_failure = infrastructure_failure or failure
+                        finding["action"] = "stop_for_infrastructure"
+                    elif (not details.strip() or ((probe_exits.get(log) or
+                          (log == null_contract_log and metadata.get("null_contract_check_exit_code")))
+                          and category == "OUTPUT_CONTRACT_MISMATCH")):
+                        finding.update(category="VALIDATION_EVIDENCE_INCOMPLETE", action="evidence_incomplete")
+                    if resume_allowed:
+                        initial_log = log.with_name(f"initial-{log.name}")
+                        saved = await environment.exec(shlex.join(["cp", str(log), str(initial_log)]),
+                                                       cwd="/app", timeout_sec=15)
+                        if saved.return_code == 0:
+                            finding["evidence"] = initial_log.name
+                        else:
+                            finding.pop("evidence")
+                observed.append((finding, guidance, details))
+
+            metadata.setdefault("validation_findings", []).extend(item[0] for item in observed)
+            if infrastructure_failure:
+                metadata["dbt_infrastructure_issue"] = infrastructure_failure
+                raise RuntimeError(infrastructure_failure)
+            if not observed:
+                return local_validation_outcome(metadata, required_nodes)
+            has_proven_failure = any(item[0]["action"] == "observed" for item in observed)
+            if not resume_allowed or not (details := repair_prompt_sections(observed)):
+                return "local_checks_failed" if has_proven_failure else "local_checks_incomplete"
+            continued_findings = [finding for finding, _, evidence in observed
+                                  if finding["action"] == "observed" and evidence.strip()]
+            for finding in continued_findings:
+                finding["action"] = "model_continuation"
+
+            async def repair_fingerprint():
+                command = shlex.join([f"{self.runtime}/.venv/bin/python", "-c", DBT_REPAIR_INPUTS, project])
+                result = await environment.exec(command, cwd="/app", timeout_sec=15)
+                value = result.stdout.strip() if result.return_code == 0 else ""
+                return value if len(value) == 64 and all(char in "0123456789abcdef" for char in value) else None
+
+            before_repair = await repair_fingerprint()
+            continuation = metadata["dbt_build_continuation"] = {
+                "outcome": "model_continuation_interrupted",
+                "initial_logs": [item["evidence"] for item in continued_findings if item.get("evidence")],
+                "initial_issues": issues, "diagnostic_chars": len(details),
+            }
+            for finding in continued_findings:
+                finding["outcome"] = "model_continuation_interrupted"
             repaired = await resume_prediction(
-                "The runner executed your submitted model and the post-build checks reported this result. "
-                "Use edit_file now to repair the existing SQL and preserve the requested output. "
-                + guidance + "Save and check the edit result.\n\n"
-                + diagnostics.stdout[-4000:]
+                "Validation found the following problem. Repair only the affected deliverables. "
+                "Use edit_file for existing SQL and write_file for missing files. "
+                "Save and check the edit result.\n\n" + details
             )
-            metadata["dbt_build_continuation"] = {"exit_code": repaired.return_code, "initial_log": log.name}
-            if repaired.return_code == 0:
-                await validate_candidate(recheck=True)
+            continuation["exit_code"] = repaired.return_code
+            decision = repair_recheck_decision(before_repair, await repair_fingerprint(), repaired.return_code)
+            outcome = decision
+            rechecked = []
+            if decision == "recheck":
+                continuation["outcome"] = "recheck_interrupted"
+                for finding in continued_findings:
+                    finding["outcome"] = "recheck_interrupted"
+                first_rechecked = len(metadata["validation_findings"])
+                outcome = await validate_candidate(recheck=True)
+                rechecked = metadata["validation_findings"][first_rechecked:]
+            continuation["outcome"] = outcome
+            for finding in continued_findings:
+                finding["outcome"] = finding_recheck_outcome(finding, rechecked, outcome)
+            return outcome
 
         stages = [("catalog", inspect_context, 130), ("predict", predict, 3500 if workforce_batches else 1180 if direct else 930)]
-        stages.append(("build", validate_candidate, 870 if (standalone_sources or promotional_lift or customer_tiering or cohort_columns or purchase_cohorts or lifecycle_journey or deferred_revenue or payment_analytics or receivables_aging or order_intervals or coupon_effectiveness or rfm_segmentation or three_way_matching or churn_cohorts or workforce_batches) and direct else 495))
+        build_timeout = (1700 if direct else 1000) if "contract" in features else 495
+        stages.append(("build", validate_candidate, build_timeout))
         if "scheduler" in features:
             await scheduled_stages("harbor", stages, metadata)
         else:

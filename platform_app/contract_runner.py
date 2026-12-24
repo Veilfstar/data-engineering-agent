@@ -11,13 +11,14 @@ from datetime import date
 from hashlib import sha256
 from pathlib import Path
 from typing import Literal, get_args
+from uuid import UUID
 
 import duckdb
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlglot import exp, parse
 from sqlglot.errors import SqlglotError
 
-from platform_app.lever import ROOT
+from platform_app.lever import ROOT, sha256 as file_sha256
 from platform_app.model_projection import validate_projection
 
 DEFAULT_KNOWLEDGE = ROOT / "workspaces/knowledge/contract-repairs.sqlite3"
@@ -1064,7 +1065,7 @@ def input_revision(database, contract, candidate, right_database=None):
             continue
         resolved = source.resolve()
         stats = []
-        for path in (resolved, resolved.with_name(resolved.name + ".wal")):
+        for path in (resolved, resolved.with_name(resolved.name + ".wal"), snapshot_receipt_path(resolved)):
             try:
                 info = path.stat()
             except FileNotFoundError:
@@ -1076,12 +1077,64 @@ def input_revision(database, contract, candidate, right_database=None):
     return sha256(json.dumps(payload, separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
+def snapshot_receipt_path(database):
+    return database.with_name(database.name + ".snapshot.json")
+
+
+def snapshot_receipt(database):
+    if not database.name.startswith("snapshot-"):
+        return {"mode": "local_file"}
+    try:
+        receipt = json.loads(snapshot_receipt_path(database).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {"mode": "sample"}
+    except (ValueError, OSError):
+        return {"mode": "unverified", "reason": "invalid_receipt"}
+    if not isinstance(receipt, dict):
+        return {"mode": "unverified", "reason": "invalid_receipt"}
+    if receipt.get("mode") == "sample":
+        return receipt
+    try:
+        UUID(receipt.get("audit_id") or "")
+    except (ValueError, AttributeError, TypeError):
+        return {"mode": "unverified", "reason": "invalid_receipt"}
+    rows = receipt.get("rows")
+    if (receipt.get("mode") != "row_count_checked" or type(rows) is not int or not 0 <= rows <= 1000
+            or receipt.get("expected_rows") != rows):
+        return {"mode": "unverified", "reason": "invalid_receipt"}
+    expected_hash = receipt.get("file_sha256")
+    if expected_hash is None:
+        return {"mode": "unverified", "reason": "legacy_receipt"}
+    if not isinstance(expected_hash, str) or not re.fullmatch(r"[a-f0-9]{64}", expected_hash):
+        return {"mode": "unverified", "reason": "invalid_receipt"}
+    try:
+        if database.with_name(database.name + ".wal").exists() or file_sha256(database) != expected_hash:
+            return {"mode": "unverified", "reason": "file_changed"}
+    except OSError:
+        return {"mode": "unverified", "reason": "file_unreadable"}
+    return receipt
+
+
 def verify_revision(revision, database, contract, candidate, right_database=None):
     if revision is not None and revision != input_revision(database, contract, candidate, right_database):
         raise InputRevisionChanged("Inputs changed. Run preflight again.")
 
 
-def run(database, contract, candidate, knowledge=None, *, preview_limit=0, preflight=False, revision=None):
+def capture_result(db, sql, *, differences_only=False):
+    query = sql.strip().removesuffix(";")
+    predicate = " WHERE status <> 'MATCHED'" if differences_only else ""
+    columns = [column[0] for column in db.execute(f"SELECT * FROM ({query}) AS output LIMIT 0").description]
+    expressions = ", ".join(f"cast({identifier(column)} AS VARCHAR)" for column in columns)
+    rows = db.execute(f"SELECT {expressions} FROM ({query}) AS output{predicate} LIMIT 10001").fetchall()
+    if len(rows) > 10000:
+        return {"result_export_blocked": "row_limit"}
+    if len(json.dumps(rows, ensure_ascii=False).encode("utf8")) > 4 * 1024 * 1024:
+        return {"result_export_blocked": "byte_limit"}
+    return {"result": {"columns": columns, "rows": rows}}
+
+
+def run(database, contract, candidate, knowledge=None, *, preview_limit=0, preflight=False, revision=None,
+        capture_full_result=False):
     if not 0 <= preview_limit <= 50:
         raise ValueError("Preview limit must be between 0 and 50")
     if preflight:
@@ -1127,12 +1180,14 @@ def run(database, contract, candidate, knowledge=None, *, preview_limit=0, prefl
             return preflight_result(report, contract.repair_scope, problems, guidance, candidate, revision)
         checks = check_projection(db, contract, sql)
         preview = preview_output(db, contract, sql, preview_limit, checks["rows"]) if checks["passed"] and preview_limit else None
+        captured = capture_result(db, sql) if capture_full_result and checks["passed"] else {}
     verify_revision(revision, database, contract, candidate)
     report.update(status="PASSED" if checks["passed"] else "OUTPUT_CONTRACT_FAILED", checks=checks, sql=sql)
     action = "recompiled_declared_relational_contract" if contract.relational else "recompiled_explicit_mapping"
     attach_repair_results(report, problems, action, contract.repair_scope, database, knowledge)
     if preview is not None:
         report["preview"] = preview
+    report.update(captured)
     return report
 
 

@@ -1,9 +1,20 @@
 param(
-    [Parameter(Mandatory)][ValidateSet('api', 'web')][string]$Service
+    [Parameter(Mandatory)][ValidateSet('api', 'web', 'tui', 'data')][string]$Service
 )
 
 $ErrorActionPreference = 'Stop'
-$uiRoot = Join-Path (Split-Path $PSScriptRoot -Parent) 'ui-platform'
+$root = Split-Path $PSScriptRoot -Parent
+if ($Service -eq 'data') {
+    Push-Location -LiteralPath $root
+    try {
+        & './.venv/Scripts/python.exe' -m uvicorn platform_app.api:app --host 127.0.0.1 --port 8011
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    } finally {
+        Pop-Location
+    }
+    return
+}
+$uiRoot = Join-Path $root 'ui-platform'
 Push-Location -LiteralPath $uiRoot
 try {
     $envFile = Join-Path $uiRoot '.env'
@@ -22,6 +33,8 @@ try {
     if ($Service -eq 'api') {
         if (-not $env:STORAGE_ROOT_DIR) { $env:STORAGE_ROOT_DIR = Join-Path $uiRoot 'storage' }
         & npm.cmd --workspace @datafoundry/api run start
+    } elseif ($Service -eq 'tui') {
+        & npm.cmd --workspace @datafoundry/tui run start -- --runtime-url http://127.0.0.1:8010/api/copilotkit
     } else {
         $env:NEXT_TELEMETRY_DISABLED = '1'
         & npm.cmd --workspace @datafoundry/web run dev -- --hostname 127.0.0.1 --port 8010

@@ -1442,6 +1442,7 @@ async function drawContractRunner() {
           OUTPUT_CONTRACT_FAILED: "输出行数、粒度、非空或指标校验未通过。",
           RECONCILIATION_INPUT_FAILED: "双边输入存在空键、重复键或行数不足。",
           RECONCILIATION_MISMATCH: "对账发现超出阈值的差异或无效数值。",
+          RECONCILIATION_SNAPSHOT_INCOMPLETE: "当前契约需要完整输入，请选择完整文件或重新登记来源快照。",
         };
         status.textContent = messages[response.status] || response.status;
         const { preview: sample, sql, ...evidence } = response;

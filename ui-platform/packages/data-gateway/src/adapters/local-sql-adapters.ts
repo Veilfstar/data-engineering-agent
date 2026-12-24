@@ -68,7 +68,7 @@ export class SQLiteAdapter implements DataSourceAdapter {
 
   private open(): DatabaseSync {
     const path = stringConfig(this.config, "path");
-    return new DatabaseSync(path);
+    return new DatabaseSync(path, { readOnly: true });
   }
 }
 
@@ -101,13 +101,11 @@ export class DuckDbAdapter implements DataSourceAdapter {
 
   private async query(sql: string, signal?: AbortSignal | undefined): Promise<Record<string, unknown>[]> {
     const duckdb = await loadDuckDb();
-    const database = new duckdb.Database(stringConfig(this.config, "path"));
-    const connection = database.connect();
+    const database = new duckdb.Database(stringConfig(this.config, "path"), duckdb.OPEN_READONLY);
     try {
-      const rows = await duckDbAll(connection, sql, signal);
+      const rows = await duckDbAll(database, sql, signal);
       return rows.filter(isRecord);
     } finally {
-      await duckDbClose(connection);
       await duckDbCloseDatabase(database);
     }
   }
@@ -119,7 +117,7 @@ const loadDuckDb = async (): Promise<typeof DuckDbModule> => {
 };
 
 const duckDbAll = async (
-  connection: DuckDbModule.Connection,
+  connection: DuckDbModule.Database,
   sql: string,
   signal?: AbortSignal | undefined
 ): Promise<DuckDbModule.TableData> =>
@@ -138,21 +136,12 @@ const duckDbAll = async (
     });
   });
 
-const duckDbClose = async (connection: DuckDbModule.Connection): Promise<void> =>
-  await new Promise((resolve, reject) => {
-    connection.close((error) => error ? reject(error) : resolve());
-  });
-
 const duckDbCloseDatabase = async (database: DuckDbModule.Database): Promise<void> =>
   await new Promise((resolve, reject) => {
     database.close((error) => error ? reject(error) : resolve());
   });
 
 const applyStandardLimit = (sql: string, limit: number): string => {
-  if (/\bLIMIT\s+\d+\b/iu.test(sql)) {
-    return sql;
-  }
-
   return `SELECT * FROM (${sql}) AS readonly_query LIMIT ${limit}`;
 };
 

@@ -2,6 +2,7 @@
 import argparse
 import json
 import time
+from collections import Counter
 from pathlib import Path
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
@@ -28,6 +29,8 @@ def summarize(requests, expected_harness=None):
                 recorded = json.loads((output / "run.json").read_text(encoding="utf-8")) if expected_harness else None
                 if expected_harness and recorded["budget"].get("harness_sha256") != expected_harness:
                     outcome["error_category"] = "HARNESS_REVISION_MISMATCH"
+                elif recorded and recorded.get("integrity_error"):
+                    outcome["error_category"] = recorded["integrity_error"]
                 else:
                     batch = harbor_cases(output, spec["task"], spec["rounds"], expected_group=spec["group"])
                     if expected_harness and (
@@ -51,10 +54,28 @@ def summarize(requests, expected_harness=None):
         passed = sum(case.get("passed") is True for case in members)
         graded = sum(type(case.get("passed")) is bool for case in members)
         usage = [case["tokens"] for case in members if case.get("tokens") is not None]
+        timed = [case["elapsed_ms"] for case in members if case.get("elapsed_ms") is not None]
+        repairs = [case for case in members if case.get("validation_repair_attempted")]
+        causes = Counter(category for case in members
+                         for category in {category for item in case.get("attribution", [])
+                                          for category in (item["category"], *item.get("file_categories", {}).values())})
         groups[group] = {
             "passed": passed, "graded": graded, "scheduled": len(members),
             "pass_rate": passed / graded if graded == len(members) else None,
             "tokens_recorded": sum(usage) if usage else None, "cases_with_tokens": len(usage),
+            "mean_tokens": round(sum(usage) / len(usage)) if usage else None,
+            "mean_elapsed_ms": round(sum(timed) / len(timed)) if timed else None,
+            "cases_with_validation": sum(bool(case.get("validation_recorded")) for case in members),
+            "validation_repairs_attempted": len(repairs),
+            "passed_after_validation_repair": sum(case.get("passed") is True for case in repairs),
+            "validation_repair_outcomes": dict(sorted(Counter(
+                case["validation_repair_outcome"] for case in repairs if case.get("validation_repair_outcome")
+            ).items())),
+            "cases_with_local_sql_repairs": sum(
+                bool(case.get("local_sql_repair_rounds") or case.get("local_output_contract_repaired")) for case in members
+            ),
+            "truncated_outputs_validated_first": sum(bool(case.get("truncated_output_validated_first")) for case in members),
+            "attribution_case_counts": dict(sorted(causes.items())),
             "round_statistics": pass_statistics(members),
         }
     return {"groups": groups, "cases": cases}

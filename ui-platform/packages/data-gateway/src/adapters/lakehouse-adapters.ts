@@ -138,7 +138,7 @@ export class SparkSqlAdapter implements DataSourceAdapter {
     const catalog = optionalStringConfig(this.config, "catalog");
     const schema = stringConfig(this.config, "schema", "default");
     const table = [catalog, schema, input.table].filter((part): part is string => Boolean(part))
-      .map(quoteTrinoIdentifier).join(".");
+      .map(quoteSparkIdentifier).join(".");
     return rowsToTableResult(await this.query(`SELECT * FROM ${table} LIMIT ${input.limit}`, input.signal));
   }
 
@@ -149,6 +149,20 @@ export class SparkSqlAdapter implements DataSourceAdapter {
 
   private async query(sql: string, signal?: AbortSignal | undefined): Promise<Record<string, unknown>[]> {
     return await this.withSession(async (hive, session) => {
+      const catalog = optionalStringConfig(this.config, "catalog");
+      const schema = optionalStringConfig(this.config, "schema");
+      if (catalog || schema) {
+        const namespace = (catalog ? [catalog, schema ?? "default"] : [schema ?? "default"])
+          .map(quoteSparkIdentifier).join(".");
+        const selection = await session.executeStatement(`USE ${namespace}`, { runAsync: true });
+        try {
+          const utils = new hive.HiveUtils(hive.thrift.TCLIService_types);
+          await utils.waitUntilReady(selection as never);
+          throwIfAborted(signal);
+        } finally {
+          await selection.close().catch(() => undefined);
+        }
+      }
       const operation = await session.executeStatement(sql, {
         runAsync: true,
         confOverlay: new Map([["spark.sql.thriftServer.interruptOnCancel", "true"]])
@@ -453,14 +467,11 @@ const arrayRowsToRecords = (columns: string[], data: unknown[][]): Record<string
   data.map((row) => Object.fromEntries(columns.map((column, index) => [column, row[index] ?? null])));
 
 const applyStandardLimit = (sql: string, limit: number): string => {
-  if (/\bLIMIT\s+\d+\b/iu.test(sql)) {
-    return sql;
-  }
-
   return `SELECT * FROM (${sql}) AS readonly_query LIMIT ${limit}`;
 };
 
 const quoteTrinoIdentifier = (identifier: string): string => `"${identifier.replaceAll('"', '""')}"`;
+const quoteSparkIdentifier = (identifier: string): string => "`" + identifier.replaceAll("`", "``") + "`";
 
 const sqlLiteral = (value: string): string => `'${value.replaceAll("'", "''")}'`;
 

@@ -92,7 +92,7 @@ export const SUPPORTED_DATA_SOURCE_TYPES: SupportedDataSourceType[] = [
     enabled: true,
     label: "SQL Server",
     description: "Microsoft SQL Server read-only datasource.",
-    parameters: serverDatabaseParameters(1433)
+    parameters: serverDatabaseParameters(1433, false)
   },
   {
     name: "oracle",
@@ -254,14 +254,18 @@ export const SUPPORTED_DATA_SOURCE_TYPES: SupportedDataSourceType[] = [
   }
 ];
 
-function serverDatabaseParameters(defaultPort: number): ConfigurableParam[] {
+function serverDatabaseParameters(defaultPort: number, configureTls = true): ConfigurableParam[] {
   return [
     { name: "host", label: "Host", type: "string", required: true },
     { name: "port", label: "Port", type: "number", required: true, default_value: defaultPort },
     { name: "database", label: "Database", type: "string", required: true },
     { name: "schema", label: "Schema", type: "string", required: false },
     { name: "username", label: "Username", type: "string", required: true },
-    { name: "password", label: "Password", type: "password", required: true }
+    { name: "password", label: "Password", type: "password", required: true },
+    ...(configureTls ? [
+      { name: "tls", label: "Require verified TLS", type: "boolean", required: false, default_value: false },
+      { name: "tlsCa", label: "CA certificate (PEM)", type: "string", required: false },
+    ] satisfies ConfigurableParam[] : [])
   ];
 }
 

@@ -237,6 +237,18 @@ docker compose --env-file .env -f deploy/compose.yaml --profile retail up -d --n
 
 登录后，在原版界面侧栏打开「数据建模与对账」。可以选择本机已登记数据集，也可以上传自己的 DuckDB 文件，单文件上限 128 MB。选择表后可填入契约模板，再按实际业务指定字段、键与比较口径。预检和执行均可直接使用，无需模型配置。结果表支持筛选、列排序和导出当前预览为 CSV。上传文件保存在本机工作台的共享目录，适用于受信任用户共用的本地部署。
 
+- **连接已有数据源。** 在工作区添加并测试连接，再从建模页选表。登记只读样本可验证契约和做局部分析。登记经行数核验的快照时，先在源系统独立确认同一权限范围内的表行数，再填入该值。系统沿用表白名单、行数上限和脱敏策略，多读一行以检查是否截断。实际行数一致时才保存快照和查询审计编号。默认 1,000 行查询上限下，可核验最多 999 行。遇到更大的表、超过 4 MB 的快照，或需要跨数据源同一时点的数据时，请先从源系统导出合适的完整 DuckDB 文件。
+- **对账输入。** 选取数据集时可查看快照状态、来源和审计编号。登记时保存 DuckDB 文件的 SHA-256，严格对账前重新核对。两表对账模板默认拒绝样本、文件已变化的快照及缺少文件指纹的旧版已核验快照。旧版快照可从来源重新登记。行数核验检查记录条数，文件指纹用于检查登记后保存的内容是否变化。局部分析可按需设置 `reject_sample_snapshots: false`。工作台登记的远程快照属于当前账号，接口会返回列名转换映射。
+- **会话与产物。** 可选择现有会话或新建会话执行，回到原版会话查看运行轨迹，并引用表格和文件继续提问。执行会保存校验文件、可用的 SQL 和结果表。对账会生成按差异类别计数的图表。勾选完整结果后，表格下载使用原版 CSV/XLSX 接口，最多 10,000 行、4 MB。对账的完整结果指所有差异行，超限时保留预览并提示。校验文件和 SQL 可沿用原版文件提升功能保存为工作区资产。
+- **业务关系。** 在工作台的 MCP 设置添加 DataLink 服务后，可从建模页选择查询实体与字段、JOIN 路径或数据画像。图谱与只读探索使用配置的 HTTP API 或 MCP，探索请求开启凭据遮蔽。查询结果连同服务、问题和查询范围可随任务保存为语义证据。业务键和关联条件由用户在契约中确认。
+- **业务归因分析。** 选定左侧数据集和表后，选择日期字段、分组维度、时间粒度和指标。工作台列出实际有记录的自然周、月或季度，每页最多 120 个期间，可加载更早期间。默认选中最近两个有记录的期间，可自行更改。周从周一开始，季度按自然年划分。可选期间展示日历起止日、表中最早和最晚的观测日期及记录数，便于评估首尾期间的覆盖。观测范围只描述数据日期。分组明细展示指标值、变化量和净贡献占比，空白分组单列，日期为空或无法转换的记录不进入汇总。净变化为零时不计算占比，分析上限为 1,000 个分组。
+- **复用归因结果。** 在归因面板选「新建会话」或已有会话后点击「计算并保存归因」。对应会话会保存完整分组明细、变化量最大的分组图表及包含来源、口径和输入版本的 JSON，可打开会话引用产物继续分析。已保存的明细支持 CSV 和 XLSX。XLSX 将原始金额和分组编码保留为文本，避免电子表格自动舍入或改变编码。
+- **加权比率。** 选择数值分子和分母后，按各期分子合计除以分母合计计算总体比率。总变化以百分点展示，按各组两期平均权重和平均比率分解为组内比率贡献与分组占比贡献。某组只有一期有分母时，其变化计入分组占比贡献。分子或分母为空的行按对排除，两期分母合计都须大于零，有效行须满足 `0 ≤ 分子 ≤ 分母`。CSV、XLSX 和会话产物使用同一口径。
+- **范围筛选与下钻。** 最多添加四个不同字段的精确筛选，条件同时作用于基期、对比期和可选期间列表。范围值与分组使用同一套首尾空格和空值处理。结果中选择「下钻维度」，再点击目标分组的「下钻」，工作台会把该组加入筛选并保留原期间及指标，点击计算即可查看下一层。筛选范围下某一期没有记录时，可加总指标按零处理。加权比率仍要求两期均有正分母。会话和导出的明细会记录筛选条件。
+- **查找筛选值。** 选择筛选字段后，工作台在当前业务范围内列出实际值。已选定两个期间时，候选项分别显示基期和对比期的源记录数；否则显示日期有效的记录总数。输入文字可按字面搜索，最多显示记录最多的 30 项；从列表选择会直接添加精确匹配条件。仍可手动输入精确值或匹配空白分组。
+- **查看增减贡献。** 归因结果分别汇总上升和下降分组，并列出两侧的主要分组。抵消比例等于两侧贡献绝对值的较小值除以较大值，两侧均为零时留空。净变化为零时仍可查看同向占比，即一个分组占同方向贡献总量的份额。明细可按方向查看，CSV、XLSX 和会话保留全量结果。保存的图表对上升和下降各取最多 5 个分组。
+- **核对数据覆盖。** 结果显示两期的观测日期范围、有记录的天数、有有效指标的天数、参与计算的记录数和指标缺值排除数。天数在同一期间跨分组去重，并应用本次归因的业务范围。日历天数用于对照实际观测频率。保存至会话时，分析口径 JSON 同时记录这份覆盖信息。
+
 首次安装与构建在项目根目录执行以下命令。依赖版本使用迁移目录中的原锁文件。
 
 ```powershell
@@ -247,7 +259,60 @@ npm.cmd run build
 Pop-Location
 ```
 
-在两个终端分别执行 `./scripts/Start-WorkspaceUI.ps1 -Service api` 和 `./scripts/Start-WorkspaceUI.ps1 -Service web`。首次启动会生成独立的本地账号配置。原界面使用邮箱和密码登录，开发期间使用原项目的本机邮件验证方式。
+分别执行 `./scripts/Start-WorkspaceUI.ps1 -Service api`、`./scripts/Start-WorkspaceUI.ps1 -Service web` 和 `./scripts/Start-WorkspaceUI.ps1 -Service data`，保持三个服务终端运行。首次启动会生成独立的本地账号配置。工作台使用邮箱和密码登录，开发期间可使用本机邮件验证方式。
+
+终端端使用 `./scripts/Start-WorkspaceUI.ps1 -Service tui`，通过 8010 的原版接口使用同一套账号、会话和运行历史。
+
+工作台提供 28 类连接配置。Web 数据任务页支持多会话、运行中排队追问、从历史消息或检查点分支、引用表格区域和报告片段、提升附件为工作区文件，以及通过 Trace DAG 回看工具、SQL 和产物。表格支持 CSV/XLSX 导出。Data Gateway 对通过它执行的查询应用只读校验、行数与超时策略、字段脱敏和审计。外部数据库及 DataLink 需配置可访问地址和相应凭据。
+
+可以从 `ui-platform` 目录用 `npm run` 执行 `smoke:config-api`、`smoke:data-gateway`、`smoke:tui-auth-sharing`，并执行 `node scripts/smoke-copilotkit-run.mjs`，使用本机数据库、MCP 和模拟模型响应验证这些路径。远程数据库的实机联调由 `smoke:server-datasources` 读取已配置的测试连接。未配置时该脚本会跳过远程连接检查。
+
+### 连接器实机验收
+
+从项目根目录启动隔离联调库，端口只绑定到本机回环地址。基础组包含 PostgreSQL、MySQL 和 Redis，`--profile extra` 增加 ClickHouse 和 MongoDB，`--profile search` 增加 Elasticsearch 和 OpenSearch，`--profile warehouse` 增加 Trino 和 MariaDB。脚本只向这些隔离实例写入固定的合成测试数据。
+
+```powershell
+docker compose -f deploy/compose.connector-validation.yaml --profile extra --profile search --profile warehouse up -d --wait
+Push-Location ui-platform
+npm.cmd run smoke:server-datasources -- --local-fixtures --extra --search --warehouse --mariadb
+Pop-Location
+```
+
+外部连接使用 `ODA_E2E_CONFIG` 指向本机私有 JSON 文件。文件为数组，每项填写 `type`、`settings`、`credentials`、只读探针 `sql`，并可填写 `table` 和 `maskFields` 以验证预览和脱敏。命令加 `--require-all` 时，任一连接器未配置、缺少预览表或验证失败都会以非零状态退出。`ODA_E2E_REPORT` 可指定验收报告路径。报告只记录连接器类型、通过的步骤和待验证项。
+
+`--profile engines` 启动 Doris、TiDB 和 Presto。运行验收脚本时对应开启 `--doris --tidb --presto`。Doris 和 TiDB 验收使用只读测试账号和合成数据。生产连接应使用专用只读账号，特别是 TiDB 的只读事务选项无法提供数据库层的写入拦截。
+
+`--starrocks`、`--spark` 和 `--access` 分别启用 StarRocks、Spark SQL 和 Access 验收。StarRocks 启动后由脚本通过管理账号建立测试表和专用只读账号。Spark 实例用以下命令初始化非默认库中的两行测试数据。
+
+```powershell
+docker compose -f deploy/compose.connector-validation.yaml up -d --wait spark starrocks
+docker compose -f deploy/compose.connector-validation.yaml exec -T spark /opt/spark/bin/beeline -u 'jdbc:hive2://127.0.0.1:10000/default;auth=noSasl' -n connector_check -e "CREATE DATABASE IF NOT EXISTS connector_check; CREATE TABLE IF NOT EXISTS connector_check.connector_validation (id INT, private_note STRING) USING parquet; INSERT OVERWRITE TABLE connector_check.connector_validation VALUES (1,'fixture'),(2,'fixture');"
+$env:ODA_E2E_ACCESS_FILE = & ./scripts/New-AccessConnectorFixture.ps1 -Path "ui-platform/storage/connector-access-$([guid]::NewGuid()).accdb"
+Push-Location ui-platform
+npm.cmd rebuild odbc
+npm.cmd run smoke:server-datasources -- --starrocks --spark --access
+Pop-Location
+```
+
+Access 样本生成需要 Windows 上与 Node 位数一致的 ACE 驱动。无 Access 环境时可以单独执行 `--starrocks --spark`。
+
+SQL Server 可以使用已授权的测试环境，或使用只绑定本机的 Developer 镜像。接受该镜像许可后设置 `CONNECTOR_SQLSERVER_ACCEPT_EULA=Y`，再运行 `docker compose -f deploy/compose.connector-validation.yaml up -d --wait sqlserver`。从 `ui-platform` 目录运行 `npm.cmd run smoke:server-datasources -- --sqlserver`，脚本将登记专用只读账号，并校验数据库权限和网关策略。
+
+OceanBase 使用 `docker compose -f deploy/compose.connector-validation.yaml up -d oceanbase`。首次等日志显示 `boot success!` 后，从 `ui-platform` 运行 `npm.cmd run smoke:server-datasources -- --oceanbase`。
+
+Oracle Free 验收实例通过 `docker compose -f deploy/compose.connector-validation.yaml up -d --wait oracle` 启动。就绪后从 `ui-platform` 运行 `npm.cmd run smoke:server-datasources -- --oracle`，以专用账号核对预览、限行、脱敏和数据库写入权限。
+
+PostgreSQL 与 MySQL 系连接可以在设置中开启证书校验的 TLS，私有 CA 可用 `tlsCa` 提供 PEM，文本配置可用 `\n` 表示换行。隔离 PostgreSQL 的 TLS 测试使用 `--profile tls`，从 `postgres-tls` 实例导出公开的 `server.crt`，将路径交给 `ODA_E2E_PG_CA_FILE` 并运行 `smoke:server-datasources -- --postgres-tls`。该用例同时验证受信任连接成功和缺少 CA 时被拒绝。
+
+真实 DataLink 验收可设置 `DATALINK_MCP_URL`、`DATALINK_PROBE_QUERY` 和 `DATALINK_PROBE_EXPECT`，再执行 `npm.cmd run smoke:datalink-semantic -- --require`。需认证时在本机设置 `DATALINK_MCP_TOKEN`。探针只发送明确配置的问题，并对比预期的实体、字段或 JOIN 片段。
+
+本机语义图服务复用 `services/semantic-graph` 中锁定的运行时。首次在该目录执行 `uv sync --frozen --no-dev`，然后从项目根目录运行 `./scripts/Start-SemanticGraph.ps1 -Service seed`，在两个终端分别以 `-Service rest` 和 `-Service mcp` 启动。服务仅绑定本机回环地址。本机 Web 的 Data Link 空状态可以连接本机业务图，终端登录后也可以用 `--configure mcp config/semantic-connection.local.json` 注册到自己的工作区（从 `ui-platform` 运行）。
+
+本机图包含 `dispatches.route_id → routes.id` 的实际 SQLite 外键。启动两个端点后，从 `ui-platform` 执行 `node scripts/smoke-tui-auth-sharing.mjs --live-datalink`，验证登录工作区中的图展示与业务关系查询。云仓配置从 `deploy/cloud-connectors.example.json` 复制到本机忽略的存储目录后，填入实际授权账号和测试表，再交给 `ODA_E2E_CONFIG`。
+
+终端使用 `npm.cmd run start:tui -- --configure` 打开资源编辑器，可列出、创建、编辑和删除模型、技能、MCP 和知识库。密钥走隐藏输入，删除须再次输入资源 ID。也可使用 `--configure <model|skill|mcp|knowledge> <file>` 批量脚本式添加单个资源。技能输入为 `SKILL.md` 或技能压缩包。
+
+Web 对话输入区的「共享追问」会保存草稿、已完成上传的附件、证据引用和本次运行配置。Web 可领取执行，终端可用 `/followups run` 执行同一条队列项。终端也支持 `list`、`add <文本>`、`delete <ID>` 与 `import <JSON文件>`。导入文件包含 `text` 和 `payload`，其中 `payload.attachments` 使用 AG-UI 消息附件结构，`payload.forwardedProps.run_config` 使用现有运行配置结构。文件附件使用当前会话的 `uploads/` 路径，图片可内联。每次请求上限 32 MiB，每会话最多 100 条，附件与运行配置合计上限 64 MiB。
 
 原界面的 MCP 配置支持调用已有数据任务。创建一个 stdio 连接，执行程序为 `node`，工作目录为本项目下的 `ui-platform`，启动参数为 `apps/api/dist/local-workbench-connector.js`。连接读取本机已有的工作台令牌，可以列数据集、预检、执行契约和读取修复经验。
 

@@ -631,6 +631,7 @@ const stripLeadingSqlComments = (sql: string): string => {
  */
 const analyticIntent = (userInput: string): boolean =>
   /\b(?:sql|queries?|metrics?|analytics?|analyz(?:e|ing|ed)?|analys(?:e|is|ing|ed)|statistics?|data\s+(?:analysis|query)|revenue\s+trend|group\s+by|cohort\s+analysis|retention\s+analysis|conversion\s+funnel)\b|分析|统计|查询数据|指标分析|(?:计算.*(?:数据|订单|利润|指标))|销售额分析|营收分析|订单量分析|环比分析|同比分析|留存分析|转化漏斗/iu
+    .test(userInput) || /\b(?:inspect|show|describe|list|check)\b[^\r\n]{0,80}\b(?:schema|database tables?|table columns?)\b|(?:检查|查看|列出|描述)[^\r\n]{0,80}(?:\bschema\b|表结构|数据表|数据库字段)/iu
     .test(userInput);
 
 /**

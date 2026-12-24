@@ -33,6 +33,7 @@ const workspaceId = __testIdentity.workspaceId;
 
 const gateway = new LocalDataGateway(store);
 const user_id = userId;
+let timeoutProbeClosed = false;
 const clickHouseServer = createClickHouseFixtureServer();
 await new Promise((resolve) => clickHouseServer.listen(0, "127.0.0.1", resolve));
 const clickHouseAddress = clickHouseServer.address();
@@ -82,6 +83,7 @@ try {
   });
 
   const supportTypes = await gateway.supportTypes();
+  assert(new Set(supportTypes.filter(type => type.enabled).map(type => type.name)).size === 28, "expected 28 enabled datasource types");
   assert(supportTypes.some((type) => type.name === "duckdb" && type.enabled), "duckdb support type missing");
   assert(supportTypes.some((type) => type.name === "sqlite" && type.enabled), "sqlite support type missing");
   assert(
@@ -140,6 +142,19 @@ try {
   assert(clickHousePreview.row_count === 2, `expected 2 ClickHouse preview rows, got ${clickHousePreview.row_count}`);
   assert(clickHouseSql.row_count === 2, `expected 2 ClickHouse SQL rows, got ${clickHouseSql.row_count}`);
 
+  const slow = { user_id, datasource_id: "clickhouse-orders" };
+  try {
+    await gateway.runSqlReadonly({ ...slow, sql: "SELECT 1 AS timeout_probe", timeout_ms: 250 });
+    throw new Error("timeout probe should have failed");
+  } catch (error) {
+    assert(error.message === "SQL_TIMEOUT", "gateway must surface its configured deadline");
+  }
+  for (let attempt = 0; attempt < 20 && !timeoutProbeClosed; attempt++) {
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
+  assert(timeoutProbeClosed, "gateway timeout must abort the adapter request");
+  assert(store.sqlAuditLogs.listByDataSource(slow).some(row => row.status === "timeout"), "timeout audit missing");
+
   console.log(
     `Data Gateway smoke OK: sources=${list.length}, ` +
       `duckdb_tables=${realDuckdbSchema.tables.length}, ` +
@@ -162,6 +177,10 @@ function createClickHouseFixtureServer() {
     assert(url.searchParams.get("database") === "analytics", "clickhouse database param missing");
     assert(request.headers["x-clickhouse-user"] === "default", "clickhouse user header missing");
     assert(request.headers["x-clickhouse-key"] === "fixture-password", "clickhouse password header missing");
+    if (body.includes("timeout_probe")) {
+      response.on("close", () => { timeoutProbeClosed = true; });
+      return;
+    }
     response.writeHead(200, { "Content-Type": "application/json" });
     if (body.includes("system.columns")) {
       response.end(JSON.stringify({
@@ -215,10 +234,8 @@ function createSqliteFixture(path) {
 async function createDuckDbFixture(path) {
   mkdirSync(dirname(path), { recursive: true });
   const db = new duckdb.Database(path);
-  const connection = db.connect();
-
   try {
-    await duckDbExec(connection, `
+    await duckDbExec(db, `
       CREATE TABLE orders (
         order_id VARCHAR,
         channel VARCHAR,
@@ -230,7 +247,6 @@ async function createDuckDbFixture(path) {
         ('d_003', 'direct', 920);
     `);
   } finally {
-    await duckDbClose(connection);
     await duckDbCloseDatabase(db);
   }
 }
@@ -238,12 +254,6 @@ async function createDuckDbFixture(path) {
 async function duckDbExec(connection, sql) {
   await new Promise((resolve, reject) => {
     connection.exec(sql, (error) => error ? reject(error) : resolve());
-  });
-}
-
-async function duckDbClose(connection) {
-  await new Promise((resolve, reject) => {
-    connection.close((error) => error ? reject(error) : resolve());
   });
 }
 

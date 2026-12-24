@@ -163,6 +163,32 @@ function queryString(params: URLSearchParams): string {
 }
 
 export const configApi = {
+  listFollowups(sessionId: string): Promise<{ prompts: Array<{ id: string; text: string; claimed: number; rich: number }> }> {
+    return requestEnvelope(`/api/v1/sessions/${encodeURIComponent(sessionId)}/followups`);
+  },
+
+  changeFollowups<T>(sessionId: string, body: Record<string, unknown>): Promise<T> {
+    return requestEnvelope(`/api/v1/sessions/${encodeURIComponent(sessionId)}/followups`, {
+      method: "POST", body: JSON.stringify(body),
+    });
+  },
+  listOperationSources(): Promise<DatasourceDto[]> {
+    return requestEnvelope("/api/v1/datasources");
+  },
+
+  createOperationSnapshot(datasourceId: string, table: string, expectedRows?: number):
+    Promise<{ dataset: string; rows: number; sample: boolean }> {
+    return requestEnvelope("/api/v1/local-contracts/snapshot", {
+      method: "POST", body: JSON.stringify({ datasourceId, table, expectedRows }),
+    });
+  },
+
+  runLocalContract<T>(input: Record<string, unknown>): Promise<T> {
+    return requestEnvelope("/api/v1/local-contracts/run", { method: "POST", body: JSON.stringify(input) });
+  },
+  runLocalAttribution<T>(input: Record<string, unknown>): Promise<T> {
+    return requestEnvelope("/api/v1/local-contracts/attribution", { method: "POST", body: JSON.stringify(input) });
+  },
   register(body: { displayName?: string; email: string; password: string }): Promise<{
     user: { id: string; email?: string; displayName?: string };
     workspace: { id: string; name?: string };
