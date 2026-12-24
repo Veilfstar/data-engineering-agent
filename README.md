@@ -11,11 +11,18 @@
 | 工作流 | 查看任务和实时事件，答复 Agent 的澄清问题，重试失败任务，查看产物 |
 | 数据源连接 | 配置 28 类连接器，通过只读策略、查询限行、超时、字段脱敏和 SQL 审计控制访问。已有 21 类通过本机实机联调 |
 | 数据资产与语义 | 浏览 dbt 模型、血缘和质量结果，审核语义与参考 SQL 后同步到知识库 |
+| 技能与工具 | Web、终端和原生 Agent 共用项目技能库。独立 MCP 客户端也可调用数据集目录、契约核对和归因工具 |
 | 业务数据分析 | 执行指标归因、对账与数据契约核对，将结果保存为可复查的工作台产物 |
 | 调度与展示 | 使用 Airflow 重放经验证的 SQL，通过 Superset 查看候选或已发布数据 |
 | 评测 | 使用原版评分器记录任务级结果、执行证据和可取得的 Token 用量 |
 
 [功能清单与联调状态](docs/workbench-implementation-gaps.md) · [操作说明](docs/operations.md)
+
+## 技能与工具
+
+项目提供 7 项自有技能，覆盖需求澄清、Airflow DAG 编写、调试、测试、部署和上下游血缘。工作台另带 1 项只读数据分析技能。当本机的参考包齐备时，会再加载 51 项数据工程技能，覆盖 dbt、数据质量、语义层、对账、BI 和 Flink。已在招聘和零售的原生 Agent 中分别验证这套 **59 项技能**可以加载。技能涉及的实际操作由对应工具和环境权限决定。
+
+在 Web 的「技能与工具」面板按需启用技能，或在原生 Agent 的终端输入 `/skill list` 查看。执行 `npm run skills:export` 可生成两个原生 Agent 共用的技能目录。项目同时提供独立的 MCP 工具入口，包含数据集列表和字段目录、SQL 修复经验、契约预检和执行、归因期间及指标变化归因，共 **7 项工具**。 [技能和工具接入说明](docs/operations.md#主项目-agentcli-和工具)
 
 ```mermaid
 flowchart LR
@@ -67,7 +74,7 @@ flowchart LR
 
 ## 本地启动
 
-从 GitHub 克隆后，在 Windows 上准备 Python 3.12、`uv` 和运行中的 Docker Desktop Linux 引擎。在项目根目录运行下列命令。安装脚本会下载锁定的运行依赖、源库和资产，准备工作台与 dbt 环境，并生成本地招聘数据库。 [复现说明](docs/reproduce.md)
+从 GitHub 克隆后，在 Windows 上准备 Python 3.12、`uv`、Node.js 22 或更高版本，以及运行中的 Docker Desktop Linux 引擎。在项目根目录运行下列命令。安装脚本会下载锁定的运行依赖、源库和资产，准备 dbt 环境并生成本地招聘数据库。 [复现说明](docs/reproduce.md)
 
 在项目根目录创建本地配置。如果已有 `.env`，沿用现有文件。填写 `PLATFORM_DB_PASSWORD`、`PLATFORM_API_TOKEN`，并为启用的对话或评测提供对应模型的密钥。工作台对话使用 `DASHSCOPE_API_KEY`，DeepSeek 正式评测读取 `DEEPSEEK_API_KEY`。 [配置模板](.env.example)
 
@@ -75,14 +82,26 @@ flowchart LR
 uv run --no-project --python 3.12 python scripts/bootstrap.py
 ```
 
-本地配置填好后，启动服务和工作台。
+本地配置填好后，构建工作台并生成原生 Agent 的技能目录，再启动所需容器。
 
 ```powershell
-docker compose --env-file .env -f deploy/compose.yaml --profile metadata --profile retail up -d --build --wait
-.venv/Scripts/python.exe -m uvicorn platform_app.api:app --host 127.0.0.1 --port 8010
+Push-Location ui-platform
+npm.cmd ci --ignore-scripts
+npm.cmd rebuild duckdb
+npm.cmd run skills:export
+Pop-Location
+docker compose --env-file .env -f deploy/compose.yaml --profile metadata --profile retail up -d --build --wait postgres datus datus-retail
 ```
 
-另开终端启动 Worker，再用 `PLATFORM_API_TOKEN` 登录。 [打开本地工作台](http://127.0.0.1:8010/)
+在三个终端分别运行以下三个命令。浏览器工作台使用邮箱和密码登录，本机 Python 数据 API 使用项目访问令牌。 [打开本地工作台](http://127.0.0.1:8010/)
+
+```powershell
+./scripts/Start-WorkspaceUI.ps1 -Service api
+./scripts/Start-WorkspaceUI.ps1 -Service data
+./scripts/Start-WorkspaceUI.ps1 -Service web
+```
+
+需要执行后台工作流时，再打开一个终端启动 Worker。
 
 ```powershell
 .venv/Scripts/python.exe -m platform_app.worker --workers 2
@@ -93,7 +112,8 @@ docker compose --env-file .env -f deploy/compose.yaml --profile metadata --profi
 | 目录 | 内容 |
 | --- | --- |
 | `platform_app/` | API、Worker、dbt 验证与评测适配 |
-| `web/` | 工作台前端 |
+| `ui-platform/` | Web 工作台、终端客户端、网关、技能库和 MCP 工具入口 |
+| `web/` | 主项目的旧版工程控制台 |
 | `projects/recruitment/`、`projects/retail/` | 招聘和零售的业务契约、模型与知识记录 |
 | `projects/shared/` | 两个工作区共用的需求澄清规则 |
 | `deploy/` | Agent、PostgreSQL、Airflow、Superset 的本地部署 |

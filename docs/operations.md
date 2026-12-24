@@ -312,6 +312,22 @@ PostgreSQL 与 MySQL 系连接可以在设置中开启证书校验的 TLS，私�
 
 终端使用 `npm.cmd run start:tui -- --configure` 打开资源编辑器，可列出、创建、编辑和删除模型、技能、MCP 和知识库。密钥走隐藏输入，删除须再次输入资源 ID。也可使用 `--configure <model|skill|mcp|knowledge> <file>` 批量脚本式添加单个资源。技能输入为 `SKILL.md` 或技能压缩包。
 
+本机工作台启动后首次访问会在当前账号下登记技能库。它包含内置只读数据分析技能、项目需求澄清技能、项目的六个 Airflow 编写与运维技能，以及 `vendor/` 参考包中已列入 [技能目录](../ui-platform/apps/api/src/workspace-skill-library.ts) 的数据工程技能。参考包缺失时，工作台仍可加载项目技能。技能包会保留运行所需的参考文件和相应许可证。新技能默认关闭，可在「技能与工具」中按需启用。涉及 Airflow、dbt、Flink 或 BI 的实际执行仍由所配置的工具、模型和目标环境权限决定。
+
+### 主项目 Agent、CLI 和工具
+
+本机工作台 API 启动时会用同一个技能目录生成 `workspaces/project-skill-library`。也可进入 `ui-platform` 执行 `npm.cmd run skills:export` 单独生成。招聘和零售的 Compose Agent 都以只读方式挂载此目录，原生 Agent 按 `skills.directories` 发现技能。项目自己的七项技能还有源码挂载，可在完整技能库生成前直接使用。终端调用原生 Agent 时可通过 `/skill list` 查看。`data-analysis` 在原生版本中附带 `list_tables`、`describe_table`、`read_query` 等对应工具的说明。
+
+| 原工作台工具 | 主项目入口 |
+| --- | --- |
+| `list_data_sources`、`inspect_schema`、`preview_table`、`run_sql_readonly` | 原生 Agent 用 `list_tables`、`describe_table` 和 `read_query`。主项目 MCP 的 `list_local_datasets` 和 `inspect_local_dataset` 可查看已登记的数据集和字段 |
+| `retrieve_knowledge`，以及语义关系查询 | 原生 Agent 已有指标、语义对象、参考 SQL 搜索。工作台仍可使用知识库和外接 DataLink |
+| 文件查看与编辑，工作区文件复用 | 继续使用各 Agent 的受限文件工具。工作台的上传、产物文件和会话资产仍由工作台管理 |
+| `analysis_requirements_commit` 和 `protocol_handoff` | 主项目沿用需求、审批和验证工作流。MCP 提供契约预检和执行，保留主项目的权限与数据范围 |
+| 命令和 Python 工具 | 由相应运行时的执行策略控制。技能发现和 MCP 工具登记不改变执行权限 |
+
+主项目提供可从终端或 MCP 客户端启动的工具桥接。程序为 `node`，入口为 `ui-platform/apps/api/dist/local-workbench-connector.js`。启动项目数据 API 后，桥接使用本机 `PLATFORM_API_TOKEN` 访问绑定在 `127.0.0.1` 的服务。它提供数据集列表与目录、SQL 修复经验、契约预检与执行、归因期间和指标变化归因，共七项。内置工作台之外的宿主客户端也可用此入口，容器原生 Agent 的数据库工具继续走自身的只读连接。
+
 Web 对话输入区的「共享追问」会保存草稿、已完成上传的附件、证据引用和本次运行配置。Web 可领取执行，终端可用 `/followups run` 执行同一条队列项。终端也支持 `list`、`add <文本>`、`delete <ID>` 与 `import <JSON文件>`。导入文件包含 `text` 和 `payload`，其中 `payload.attachments` 使用 AG-UI 消息附件结构，`payload.forwardedProps.run_config` 使用现有运行配置结构。文件附件使用当前会话的 `uploads/` 路径，图片可内联。每次请求上限 32 MiB，每会话最多 100 条，附件与运行配置合计上限 64 MiB。
 
 原界面的 MCP 配置支持调用已有数据任务。创建一个 stdio 连接，执行程序为 `node`，工作目录为本项目下的 `ui-platform`，启动参数为 `apps/api/dist/local-workbench-connector.js`。连接读取本机已有的工作台令牌，可以列数据集、预检、执行契约和读取修复经验。

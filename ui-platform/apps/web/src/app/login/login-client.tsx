@@ -2,40 +2,34 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { AuthFlow, PasswordAuthShell } from "../../components/auth/auth-flow";
+import { AuthFlow, type AuthMode } from "../../components/auth/auth-flow";
 import { configApi } from "../../lib/config-api/client";
 
-export function LoginClient() {
+export function LoginClient({ initialMode = "login", initialToken = "" }: {
+  initialMode?: AuthMode; initialToken?: string;
+}) {
   const router = useRouter();
-  const [checking, setChecking] = useState(true);
   const [registrationEnabled, setRegistrationEnabled] = useState(true);
 
   useEffect(() => {
     let cancelled = false;
-    Promise.all([
-      configApi.getMe().then(() => true).catch(() => false),
-      configApi.getAuthStatus().then((status) => status.registrationEnabled).catch(() => true),
-    ]).then(([signedIn, canRegister]) => {
-      if (cancelled) return;
-      if (signedIn) {
-        router.replace("/data-tasks");
-        return;
-      }
-      setRegistrationEnabled(canRegister);
-      setChecking(false);
-    });
+    if (initialMode === "login") {
+      void configApi.getMe().then(() => {
+        if (!cancelled) router.replace("/data-tasks");
+      }).catch(() => undefined);
+    }
+    void configApi.getAuthStatus().then((status) => {
+      if (!cancelled) setRegistrationEnabled(status.registrationEnabled);
+    }).catch(() => undefined);
     return () => {
       cancelled = true;
     };
-  }, [router]);
-
-  if (checking) {
-    return <PasswordAuthShell title="Loading account..." />;
-  }
+  }, [initialMode, router]);
 
   return (
     <AuthFlow
-      initialMode="login"
+      initialMode={initialMode}
+      initialToken={initialToken}
       registrationEnabled={registrationEnabled}
       onAuthenticated={() => router.replace("/data-tasks")}
     />

@@ -2,6 +2,14 @@ agent:
   home: /root/.datus
   project_name: lever
   sql_read_only: true
+  skills:
+    warn_duplicates: false
+    directories:
+      - ./.datus/skills
+      - ~/.datus/skills
+      - /project-skills
+      - /project-shared-skills
+      - /project-airflow-skills
   models:
     bailian_free:
       type: openai

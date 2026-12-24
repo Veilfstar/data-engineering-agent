@@ -97,7 +97,7 @@ async function renderAuthenticatedApp(options: {
 
 function printHelp(): void {
   console.log(`
-DataFoundry TUI - Terminal User Interface for DataFoundry
+Data Engineering Agent terminal
 
 Usage:
   datafoundry-tui [options]
@@ -108,7 +108,7 @@ Options:
   --datasource-id <id>    Datasource ID
                           (default: backend run-defaults)
   --agent <name>          Agent name
-                          (default: dataFoundry)
+                          (default: built-in agent)
   --theme <name>          TUI color theme
                           (mist-dark or legacy-dark; env: DATAFOUNDRY_TUI_THEME)
   --resume [sessionId]    Resume the latest server session, or a specific session

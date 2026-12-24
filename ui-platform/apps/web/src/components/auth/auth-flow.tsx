@@ -6,9 +6,9 @@ import { configApi } from "../../lib/config-api/client";
 
 export type AuthMode = "login" | "register" | "forgot" | "verify" | "reset";
 
-const AUTH_MODE_META: Record<AuthMode, { title: string; subtitle: string; submit: string }> = {
-  login: { title: "Sign in", subtitle: "Welcome back to DataFoundry", submit: "Sign in" },
-  register: { title: "Create account", subtitle: "Get started with DataFoundry", submit: "Create account" },
+const AUTH_MODE_META: Record<AuthMode, { title: string; subtitle?: string; submit: string }> = {
+  login: { title: "Sign in", subtitle: "Welcome back to Data Engineering Agent", submit: "Sign in" },
+  register: { title: "Create account", subtitle: "Get started with Data Engineering Agent", submit: "Create account" },
   forgot: { title: "Forgot password", subtitle: "We'll send you a reset link", submit: "Send reset link" },
   verify: { title: "Verify email", subtitle: "Enter the code we sent you", submit: "Verify email" },
   reset: { title: "Reset password", subtitle: "Choose a new password", submit: "Reset password" },
@@ -25,11 +25,13 @@ export const AUTH_BUTTON_CLASS =
  */
 export function AuthFlow({
   initialMode,
+  initialToken = "",
   onAuthenticated,
   error = null,
   registrationEnabled = true,
 }: {
   initialMode: AuthMode;
+  initialToken?: string;
   onAuthenticated: () => void | Promise<void>;
   error?: string | null;
   registrationEnabled?: boolean;
@@ -39,13 +41,16 @@ export function AuthFlow({
   const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [token, setToken] = useState("");
+  const [token, setToken] = useState(initialToken);
+  const [tokenProvided, setTokenProvided] = useState(Boolean(initialToken));
   const [message, setMessage] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
 
   const goToSubMode = useCallback((next: AuthMode) => {
     setMode(next);
+    setToken("");
+    setTokenProvided(false);
     setLocalError(null);
     setMessage(null);
   }, []);
@@ -54,7 +59,7 @@ export function AuthFlow({
   // `/login` alone is a no-op when already on that route, so also reset mode.
   const goToLogin = useCallback(() => {
     goToSubMode("login");
-    router.push("/login");
+    router.replace("/login");
   }, [goToSubMode, router]);
   const goToRegister = useCallback(() => router.push("/register"), [router]);
 
@@ -75,29 +80,41 @@ export function AuthFlow({
       }
       if (mode === "register") {
         const result = await configApi.register({ email, password, displayName });
-        setMessage(
-          result.verificationToken ? `Verify email token: ${result.verificationToken}` : "Verify email",
-        );
+        if (result.verificationToken) {
+          setToken(result.verificationToken);
+          setTokenProvided(true);
+          setMode("verify");
+          await configApi.verifyEmail({ token: result.verificationToken });
+          setMode("login");
+          await configApi.login({ email, password });
+          await onAuthenticated();
+          return;
+        }
+        setMessage("Open the verification link sent to your email.");
         setMode("verify");
         return;
       }
       if (mode === "forgot") {
         const result = await configApi.forgotPassword({ email });
-        setMessage(
-          result.resetToken ? `Reset token: ${result.resetToken}` : "Check your email for a reset link.",
-        );
-        setMode("reset");
+        setToken(result.resetToken ?? "");
+        setTokenProvided(Boolean(result.resetToken));
+        setPassword("");
+        if (result.resetToken) setMode("reset");
+        else setMessage("If an account exists for that email, you’ll receive a reset link.");
         return;
       }
       if (mode === "verify") {
         await configApi.verifyEmail({ token });
-        router.push("/login");
+        goToLogin();
+        setMessage("Email verified. Sign in to continue.");
         return;
       }
       if (mode === "reset") {
         await configApi.resetPassword({ token, password });
-        setMessage("Password reset. Sign in to continue.");
         setMode("login");
+        setToken("");
+        if (initialToken) router.replace("/login");
+        setMessage("Password reset. Sign in to continue.");
       }
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : "Authentication failed");
@@ -111,7 +128,7 @@ export function AuthFlow({
 
   return (
     <PasswordAuthShell title={meta.title} subtitle={meta.subtitle}>
-      <form className="flex flex-col gap-4" onSubmit={submit} noValidate>
+      <form className="flex flex-col gap-4" onSubmit={submit}>
         {mode === "register" ? (
           <AuthField
             id="auth-display-name"
@@ -122,7 +139,7 @@ export function AuthFlow({
             autoComplete="name"
           />
         ) : null}
-        {mode === "verify" || mode === "reset" ? (
+        {(mode === "verify" || mode === "reset") && !tokenProvided ? (
           <AuthField
             id="auth-token"
             label={mode === "verify" ? "Verification code" : "Reset code"}
@@ -140,7 +157,7 @@ export function AuthFlow({
             value={email}
             onChange={setEmail}
             placeholder="you@example.com"
-            autoComplete="email"
+            autoComplete={mode === "login" ? "username" : "email"}
           />
         ) : null}
         {mode !== "forgot" && mode !== "verify" ? (
@@ -231,7 +248,7 @@ function AuthModeSwitch({
     <div className="mt-5 border-t border-border pt-4 text-center text-xs text-muted">
       {mode === "login" ? (
         registrationEnabled ? (
-          <p>New to DataFoundry? {link("Create an account", onGoRegister)}</p>
+          <p>New here? {link("Create an account", onGoRegister)}</p>
         ) : (
           <p>Registration is closed. Contact your deployment administrator.</p>
         )
@@ -280,6 +297,7 @@ function AuthField({
         onChange={(event) => onChange(event.target.value)}
         placeholder={placeholder}
         autoComplete={autoComplete}
+        required={id !== "auth-display-name"}
         className="h-10 w-full rounded-md border border-border bg-surface px-3 text-sm text-foreground outline-none transition-colors placeholder:text-muted-light hover:border-muted-light focus:border-primary focus:ring-2 focus:ring-primary/10"
       />
       {hint ? <p className="text-[11px] leading-relaxed text-muted-light">{hint}</p> : null}
@@ -294,16 +312,14 @@ export function PasswordAuthShell({
 }: {
   children?: ReactNode;
   title: string;
-  subtitle?: string;
+  subtitle?: string | undefined;
 }) {
   return (
     <main className="flex min-h-screen items-center justify-center bg-surface-subtle p-6 text-foreground">
       <section className="auth-card-in w-full max-w-sm">
         <div className="mb-6 flex items-center gap-2.5">
-          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-xs font-bold tracking-tight text-white">
-            DF
-          </span>
-          <span className="text-sm font-semibold text-foreground">DataFoundry</span>
+          <span aria-hidden="true" className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-[10px] font-bold tracking-tight text-white">DEA</span>
+          <span className="text-sm font-semibold text-foreground">Data Engineering Agent</span>
         </div>
         <div className="rounded-xl border border-border bg-surface p-6 shadow-[var(--shadow-card)]">
           <div className="mb-5">

@@ -40,6 +40,7 @@ import { Observable } from "rxjs";
 import { handleConfigApiRequest } from "./config-api.js";
 import { createAsyncMemoByKey, createStartupTimer } from "./async-memo.js";
 import { ensureBuiltinDtcGrowthDatasource } from "./builtin-dtc-growth-datasource.js";
+import { packWorkspaceSkill, workspaceSkillSources } from "./workspace-skill-library.js";
 import { reclaimOrphanedQueuedAndRunningRuns } from "./stale-active-runs.js";
 import { loadPasswordAuthConfig } from "./auth/config.js";
 import { AuthService, type AuthIdentity } from "./auth/service.js";
@@ -1199,6 +1200,11 @@ const BUILTIN_SKILL_SOURCES = [
   { id: "data-analysis", path: join(BUILTIN_SKILL_ROOT, "data-analysis", "SKILL.md") }
 ] as const;
 
+const PROJECT_KNOWLEDGE = [
+  { id: "project-recruitment-knowledge", name: "招聘需求知识库", domain: "recruitment", files: ["lever-recruiting.md", "pending-questions.md"] },
+  { id: "project-retail-knowledge", name: "零售仓库知识库", domain: "retail", files: ["retail-warehousing.md", "pending-questions.md"] },
+] as const;
+
 const ensureBuiltinConfigResources = async (
   fileAssetService: LocalFileAssetService,
   metadataStore: MetadataStore,
@@ -1255,10 +1261,16 @@ const ensureBuiltinConfigResources = async (
     ensureBuiltinDtcGrowthDatasource({ metadataStore, userId, workspaceId });
   }
 
-  for (const source of BUILTIN_SKILL_SOURCES) {
-    const content = readFileSync(source.path);
+  const projectRoot = process.env.WORKBENCH_PROJECT_ROOT;
+  const skills = [...BUILTIN_SKILL_SOURCES, ...(projectRoot ? workspaceSkillSources(projectRoot) : [])];
+  for (const source of skills) {
+    const packaged = "directory" in source;
+    const content = packaged ? packWorkspaceSkill(source) : readFileSync(source.path);
+    const filename = packaged ? `${source.id}.zip` : "SKILL.md";
+    const mimeType = packaged ? "application/zip" : "text/markdown";
     const contentSha256 = createHash("sha256").update(content).digest("hex");
     const current = metadataStore.configResources.find({ ...common, kind: "skill", id: source.id });
+    if (current && !current.builtin) continue;
     const currentPackageRefId = stringRecordValue(current?.payload, "packageFileRefId");
     const currentContentSha256 = stringRecordValue(current?.payload, "builtinContentSha256");
     if (currentPackageRefId && currentContentSha256 === contentSha256 && current?.status === "valid") {
@@ -1266,15 +1278,15 @@ const ensureBuiltinConfigResources = async (
     }
     const parsed = await parseSkillPackage({
       content,
-      filename: "SKILL.md",
-      mimeType: "text/markdown"
+      filename,
+      mimeType
     });
     const packageRef = fileAssetService.createRef({
       user_id: userId,
       workspace_id: workspaceId,
-      filename: "SKILL.md",
+      filename,
       content,
-      declared_mime_type: "text/markdown",
+      declared_mime_type: mimeType,
       source: "skill-package",
       metadata: { builtin: true, kind: "skill-package", skill: parsed.name, version: parsed.version }
     });
@@ -1294,9 +1306,29 @@ const ensureBuiltinConfigResources = async (
         builtinSource: `builtin://${source.id}`
       },
       builtin: true,
-      default_enabled: false,
+      default_enabled: current?.default_enabled ?? false,
       status: "valid"
     });
+  }
+  if (projectRoot) {
+    const localKnowledge = new LocalKnowledgeService(metadataStore);
+    for (const { id, name, domain, files } of PROJECT_KNOWLEDGE) {
+      const resourceKey = { ...common, kind: "knowledge-base" as const, id };
+      const current = metadataStore.configResources.find(resourceKey);
+      if (current && (!current.builtin || current.status === "ready")) continue;
+      const inputs = files.map(filename => ({ filename,
+        content: readFileSync(join(projectRoot, "projects", domain, "knowledge", filename), "utf8") }));
+      if (!current) metadataStore.configResources.upsert({ ...resourceKey, name,
+        payload: { scope: "workspace", citationRequired: true }, builtin: true, default_enabled: false, status: "empty" });
+
+      const existing = localKnowledge.listDocuments({ user_id: userId, collection_id: id });
+      for (const file of inputs) {
+        if (existing.some(doc => doc.filename === file.filename && doc.status === "ready")) continue;
+        await localKnowledge.ingestText({ ...common, collection_id: id, mime_type: "text/markdown", ...file });
+      }
+      metadataStore.configResources.upsert({ ...resourceKey, name,
+        payload: { scope: "workspace", citationRequired: true }, builtin: true, default_enabled: false, status: "ready" });
+    }
   }
   await materializeConfiguredSkillCache(fileAssetService, metadataStore, userId, workspaceId);
 };

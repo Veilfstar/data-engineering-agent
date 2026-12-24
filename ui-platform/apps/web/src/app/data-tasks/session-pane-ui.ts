@@ -100,7 +100,7 @@ export function getWorkspaceResourceNavGroups({
       title: t("resources.agentTools"),
       summary: String(workspaceConfig.mcp.length + workspaceConfig.skill.length),
       icon: "tools",
-      action: { type: "config", panel: "mcp" },
+      action: { type: "config", panel: supportsSkills ? "skill" : "mcp" },
       active: activeConfigPanel === "mcp" || activeConfigPanel === "skill",
       statusLabel: agentToolsStatus,
     },

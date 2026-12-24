@@ -52,6 +52,7 @@
   ],
   "scripts": {
     "build": "tsc -b tsconfig.build.json",
+    "skills:export": "npm run build && node scripts/export-project-skills.mjs",
     "typecheck": "tsc -b tsconfig.build.json --pretty",
     "postinstall": "node scripts/postinstall.mjs",
     "predev:api": "node scripts/ensure-dev-environment.mjs",

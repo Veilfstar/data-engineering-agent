@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import { createServer as createApiServer } from "../apps/api/dist/server.js";
 import { createMetadataStore } from "../packages/metadata/dist/index.js";
@@ -12,6 +12,10 @@ process.env.AUTH_SESSION_SECRET = "smoke-session-secret-with-at-least-32-bytes";
 process.env.AUTH_PUBLIC_BASE_URL = "http://127.0.0.1";
 process.env.AUTH_EMAIL_DELIVERY = "test";
 process.env.AUTH_REGISTRATION_MODE = "open";
+const allowLocalLogin = process.argv.includes("--local-login");
+process.env.AUTH_ALLOW_UNVERIFIED_LOCAL_LOGIN = String(allowLocalLogin);
+const seedProjectResources = process.argv.includes("--project-resources");
+if (seedProjectResources) process.env.WORKBENCH_PROJECT_ROOT = resolve("..");
 process.env.EMBEDDING_API_KEY = "";
 process.env.MASTRA_STORAGE_PATH = join(root, "mastra.sqlite");
 process.env.STORAGE_ROOT_DIR = root;
@@ -84,13 +88,21 @@ try {
   assert.equal(registered.body.data.user.email, "alice@example.com");
   assert.equal("devToken" in registered.body.data.user, false);
 
+  const wrongPassword = await requestJson("/api/v1/auth/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email: "alice@example.com", password: "incorrect password" })
+  });
+  assert.equal(wrongPassword.response.status, 401);
+
   const unverifiedLogin = await requestJson("/api/v1/auth/login", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ email: "alice@example.com", password: "correct horse battery staple" })
   });
-  assert.equal(unverifiedLogin.response.status, 403);
-  assert.equal(unverifiedLogin.body.error.code, "EMAIL_NOT_VERIFIED");
+  assert.equal(unverifiedLogin.response.status, allowLocalLogin ? 200 : 403);
+  if (!allowLocalLogin) assert.equal(unverifiedLogin.body.error.code, "EMAIL_NOT_VERIFIED");
+  assert.ok(!metadataStore.users.findByEmail({ email: "alice@example.com" }).email_verified_at);
 
   const verified = await requestJson("/api/v1/auth/verify-email", {
     method: "POST",
@@ -115,6 +127,30 @@ try {
   assert.equal(me.response.status, 200);
   assert.equal(me.body.data.user.email, "alice@example.com");
   assert.equal(me.body.data.workspace.id, loggedIn.body.data.workspace.id);
+
+  if (seedProjectResources) {
+    const skills = await requestJson("/api/v1/skills");
+    const coreSkills = ["data-analysis", "requirement-intake", "authoring-dags", "debugging-dags", "deploying-airflow",
+      "testing-dags", "tracing-downstream-lineage", "tracing-upstream-lineage"];
+    for (const id of coreSkills) {
+      assert.ok(skills.body.data.some(skill => skill.id === id && skill.validationStatus === "valid"), id);
+    }
+    const authoring = skills.body.data.find(skill => skill.id === "authoring-dags");
+    assert.ok(authoring.manifest.files.includes("reference/best-practices.md"));
+    assert.ok(authoring.manifest.files.includes("ASTRONOMER-LICENSE"));
+    assert.equal(new Set(skills.body.data.map(skill => skill.id)).size, skills.body.data.length);
+    assert.ok(skills.body.data.every(skill => skill.validationStatus === "valid" && skill.defaultEnabled === false));
+    console.log(`Workspace skills available: ${skills.body.data.length}`);
+    const collection = "project-retail-knowledge";
+    const listed = await requestJson("/api/v1/knowledge-bases");
+    assert.ok(listed.body.data.some(base => base.id === collection));
+    const search = await requestJson(`/api/v1/knowledge-bases/${collection}/search`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ query: "WAREHOUSE_ID" }),
+    });
+    assert.equal(search.response.status, 200, JSON.stringify(search.body));
+    assert.ok(JSON.stringify(search.body.data).includes("WAREHOUSE_ID"));
+  }
 
   const missingCsrf = await requestJson("/api/v1/datasources", {
     method: "POST",

@@ -53,6 +53,7 @@ export async function handleAuthApiRequest(
         email: requiredString(body.email, "email"),
         password: requiredString(body.password, "password"),
         client: optionalClient(body.client),
+        localConnection: ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(request.socket.remoteAddress ?? ""),
         ...requestMeta(request)
       });
       appendAuthCookies(response, {

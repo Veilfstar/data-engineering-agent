@@ -617,7 +617,7 @@ export function clearCommand(context: HandlerContext): CommandResult {
 export function exitCommand(context: HandlerContext): CommandResult {
   return {
     success: true,
-    message: 'Exiting DataFoundry TUI. Goodbye!',
+    message: 'Exiting Data Engineering Agent.',
     data: { action: 'exit_application' },
   };
 }

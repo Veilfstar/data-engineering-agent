@@ -9,21 +9,21 @@ export class AuthMailer {
   constructor(private readonly config: PasswordAuthConfig) {}
 
   async sendVerification(input: { email: string; token: string }): Promise<AuthMailResult> {
-    const url = `${this.config.publicBaseUrl.replace(/\/$/u, "")}/data-tasks?verify=${encodeURIComponent(input.token)}`;
+    const url = `${this.config.publicBaseUrl.replace(/\/$/u, "")}/login?verify=${encodeURIComponent(input.token)}`;
     return this.send({
       email: input.email,
-      subject: "Verify your DataFoundry account",
-      text: `Verify your DataFoundry account: ${url}`,
+      subject: "Verify your Data Engineering Agent account",
+      text: `Verify your Data Engineering Agent account: ${url}`,
       token: input.token
     });
   }
 
   async sendPasswordReset(input: { email: string; token: string }): Promise<AuthMailResult> {
-    const url = `${this.config.publicBaseUrl.replace(/\/$/u, "")}/data-tasks?reset=${encodeURIComponent(input.token)}`;
+    const url = `${this.config.publicBaseUrl.replace(/\/$/u, "")}/login?reset=${encodeURIComponent(input.token)}`;
     return this.send({
       email: input.email,
-      subject: "Reset your DataFoundry password",
-      text: `Reset your DataFoundry password: ${url}`,
+      subject: "Reset your Data Engineering Agent password",
+      text: `Reset your Data Engineering Agent password: ${url}`,
       token: input.token
     });
   }

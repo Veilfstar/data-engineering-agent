@@ -29,7 +29,9 @@ services:
       - ../workspaces/lever/agent:/warehouse:ro
       - ../workspaces/fastembed:/fastembed:ro
       - datus-home:/root/.datus
-      - ../projects/shared/skills/requirement-intake:/root/.datus/skills/requirement-intake:ro
+      - ../projects/shared/skills:/project-shared-skills:ro
+      - ../projects/recruitment/agent-config/skills:/project-airflow-skills:ro
+      - ../workspaces/project-skill-library:/project-skills:ro
   datus-retail:
     profiles: ["retail"]
     image: data-agent-datus:0.4.3
@@ -49,7 +51,9 @@ services:
       - ../vendor/data-eng-bench/base-image/database:/retail-source:ro
       - ../workspaces/fastembed:/fastembed:ro
       - datus-retail-home:/root/.datus
-      - ../projects/shared/skills/requirement-intake:/root/.datus/skills/requirement-intake:ro
+      - ../projects/shared/skills:/project-shared-skills:ro
+      - ../projects/recruitment/agent-config/skills:/project-airflow-skills:ro
+      - ../workspaces/project-skill-library:/project-skills:ro
   postgres:
     profiles: ["metadata"]
     image: postgres:17.7-bookworm

@@ -73,17 +73,6 @@ const MAX_TOOL_PAYLOAD_LINES = 28;
 const MAX_TABLE_ROWS = 12;
 const MIN_TABLE_CELL_WIDTH = 3;
 const TOOL_DETAIL_INDENT_WIDTH = textWidth(TOOL_DETAIL_INDENT);
-const STARTUP_BANNER_ART = [
-  ' ____        _        _____                     _            ',
-  '|  _ \\  __ _| |_ __ _|  ___|__  _   _ _ __   __| |_ __ _   _ ',
-  '| | | |/ _` | __/ _` | |_ / _ \\| | | | `_ \\ / _` | `__| | | |',
-  '| |_| | (_| | || (_| |  _| (_) | |_| | | | | (_| | |  | |_| |',
-  '|____/ \\__,_|\\__\\__,_|_|  \\___/ \\__,_|_| |_|\\__,_|_|   \\__, |',
-  '                                                        |___/ ',
-];
-const STARTUP_BANNER_ART_WIDTH = Math.max(
-  ...STARTUP_BANNER_ART.map((line) => textWidth(line)),
-);
 const STARTUP_BANNER_MAX_WIDTH = 72;
 
 /**
@@ -1229,26 +1218,13 @@ function pushStartupLines(
   const border = `+${'-'.repeat(Math.max(0, bannerWidth - 2))}+`;
   const session = startup.threadId ? startup.threadId.slice(0, 8) : 'new';
   const statusText = `${conn.icon} ${conn.text} | ${run.icon} ${run.text}`;
-  const showArt = bannerWidth >= STARTUP_BANNER_ART_WIDTH + 4;
 
   push('startup:border:top', <Text key="startup:border:top" color={inkColors.accent}>{border}</Text>);
   push('startup:title', (
     <Text key="startup:title" bold color={inkColors.accent}>
-      {bannerContent('DataFoundry', bannerWidth)}
+      {bannerContent('Data Engineering Agent', bannerWidth)}
     </Text>
   ));
-
-  if (showArt) {
-    STARTUP_BANNER_ART.forEach((line, index) => {
-      const key = `startup:art:${index}`;
-      push(
-        key,
-        <Text key={key} color={inkColors.accent}>
-          {bannerContent(padToWidth(line.trimEnd(), STARTUP_BANNER_ART_WIDTH), bannerWidth)}
-        </Text>,
-      );
-    });
-  }
 
   push(
     'startup:session',
@@ -1283,11 +1259,6 @@ function centerToWidth(text: string, width: number): string {
   const left = Math.floor(remaining / 2);
   const right = remaining - left;
   return `${' '.repeat(left)}${fitted}${' '.repeat(right)}`;
-}
-
-function padToWidth(text: string, width: number): string {
-  const fitted = truncateToWidth(text, width);
-  return `${fitted}${' '.repeat(Math.max(0, width - textWidth(fitted)))}`;
 }
 
 function blankNode(key: string): React.ReactNode {

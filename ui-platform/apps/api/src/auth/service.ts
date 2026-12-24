@@ -126,6 +126,7 @@ export class AuthService {
     client?: AuthClientKind | undefined;
     email: string;
     ipAddress?: string | undefined;
+    localConnection?: boolean;
     password: string;
     userAgent?: string | undefined;
   }): Promise<{
@@ -157,7 +158,9 @@ export class AuthService {
       });
       throw new AuthError(401, "UNAUTHORIZED", "Invalid email or password.");
     }
-    if (!user.email_verified_at) {
+    const localTestLogin = !user.email_verified_at
+      && this.config.allowUnverifiedLocalLogin === true && input.localConnection === true;
+    if (!user.email_verified_at && !localTestLogin) {
       this.audit("auth.login_unverified", {
         email,
         ipAddress: input.ipAddress,
@@ -183,7 +186,7 @@ export class AuthService {
     this.audit("auth.login_succeeded", {
       email,
       ipAddress: input.ipAddress,
-      metadata: { sessionId: session.id, client: input.client ?? "web" },
+      metadata: { sessionId: session.id, client: input.client ?? "web", ...(localTestLogin ? { localTestLogin: true } : {}) },
       userAgent: input.userAgent,
       userId: user.id
     });

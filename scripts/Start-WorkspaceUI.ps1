@@ -32,6 +32,11 @@ try {
     }
     if ($Service -eq 'api') {
         if (-not $env:STORAGE_ROOT_DIR) { $env:STORAGE_ROOT_DIR = Join-Path $uiRoot 'storage' }
+        $env:API_HOST = '127.0.0.1'
+        $env:AUTH_ALLOW_UNVERIFIED_LOCAL_LOGIN = 'true'
+        $env:WORKBENCH_PROJECT_ROOT = $root
+        & node './scripts/export-project-skills.mjs'
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         & npm.cmd --workspace @datafoundry/api run start
     } elseif ($Service -eq 'tui') {
         & npm.cmd --workspace @datafoundry/tui run start -- --runtime-url http://127.0.0.1:8010/api/copilotkit

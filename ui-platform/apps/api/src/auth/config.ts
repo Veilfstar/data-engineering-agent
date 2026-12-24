@@ -7,6 +7,7 @@ export type PasswordAuthConfig = {
   cookieSecure: boolean;
   sessionSecret: string;
   emailDelivery: "smtp" | "test";
+  allowUnverifiedLocalLogin?: boolean;
   smtp?: {
     from: string;
     host: string;
@@ -83,7 +84,8 @@ export function loadPasswordAuthConfig(env: Record<string, string | undefined>):
     cookiePath: "/",
     cookieSecure: false,
     sessionSecret: env.AUTH_SESSION_SECRET ?? "",
-    emailDelivery: parseEmailDelivery(env.AUTH_EMAIL_DELIVERY)
+    emailDelivery: parseEmailDelivery(env.AUTH_EMAIL_DELIVERY),
+    allowUnverifiedLocalLogin: env.AUTH_ALLOW_UNVERIFIED_LOCAL_LOGIN === "true"
   };
   if (env.SMTP_HOST || env.AUTH_SMTP_HOST) {
     config.smtp = {
@@ -138,6 +140,8 @@ function validatePasswordAuthConfig(config: PasswordAuthConfig): void {
       "AUTH_CONFIG_INVALID:AUTH_EMAIL_DELIVERY=test is only allowed with a loopback AUTH_PUBLIC_BASE_URL."
     );
   }
+  config.allowUnverifiedLocalLogin = config.allowUnverifiedLocalLogin === true
+    && config.emailDelivery === "test" && validated.loopback;
   if (config.emailDelivery === "smtp") {
     if (!config.smtp?.host || !config.smtp.from) {
       throw new Error("AUTH_CONFIG_MISSING:SMTP host and from address are required.");
