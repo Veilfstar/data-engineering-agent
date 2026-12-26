@@ -62,6 +62,8 @@ const tools = [
     path: "/v1/contract-runner/attribution", inputSchema: { type: "object" as const,
       required: [...attributionRequired, "dimension", "baseline", "comparison"], properties: { ...attributionSource,
         dimension: { type: "string" }, value_column: { type: "string" }, denominator_column: { type: "string" },
+        discover_dimensions: { type: "boolean" },
+        check_history: { type: "boolean" },
         baseline: { type: "string", format: "date" }, comparison: { type: "string", format: "date" } } } },
 ];
 

@@ -66,6 +66,31 @@ def test_satellite_reconciliation_reports_both_sides_and_exact_bigint(satellite,
         assert len(runner.list_repair_evidence(code, recon.SCOPE, knowledge)) == 1
 
 
+def test_cross_file_reconciliation_checkpoint_is_bound_to_both_sources(satellite, tmp_path, monkeypatch):
+    import shutil
+
+    database, raw = satellite
+    right = tmp_path / "archive.duckdb"
+    shutil.copyfile(database, right)
+    contract = recon.ReconciliationContract.model_validate(raw)
+    options = {"right_database": right, "checkpoint_scope": "space-mission"}
+    knowledge = tmp_path / "learning.sqlite3"
+    preflight = recon.run(database, contract, None, knowledge, preflight=True, **options)
+    assert preflight["status"] == "PREFLIGHT_READY"
+    original = recon.run(database, contract, None, knowledge, **options)
+    assert original["resumed_stages"] == ["inputs"]
+    with monkeypatch.context() as patch:
+        patch.setattr(recon, "count_differences", lambda *args: pytest.fail("Completed output check repeated"))
+        resumed = recon.run(database, contract, None, knowledge, preview_limit=1, **options)
+    assert resumed["resumed_stages"] == ["inputs", "output_quality"]
+    assert resumed["reconciliation"] == original["reconciliation"]
+    with duckdb.connect(str(right)) as db:
+        db.execute("DELETE FROM archive WHERE vehicle=2")
+    revised = recon.run(database, contract, None, knowledge, **options)
+    assert "resumed_stages" not in revised
+    assert revised["reconciliation"]["counts"] != original["reconciliation"]["counts"]
+
+
 def test_reconciliation_blocks_null_or_duplicate_keys_before_join(satellite, tmp_path):
     database, raw = satellite
     with duckdb.connect(str(database)) as db:

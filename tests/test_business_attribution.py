@@ -87,6 +87,12 @@ def test_dataset_attribution_api_preserves_snapshot_scope(tmp_path, monkeypatch)
     assert rate.status_code == 200
     assert (rate.json()["metric_kind"], rate.json()["change"]) == ("rate", "-2")
     assert rate.json()["input_revision"] != result.json()["input_revision"]
+    history = client.post(path, headers=headers, json=request | {
+        "denominator_column": "scheduled", "check_history": True,
+    })
+    assert history.status_code == 200
+    assert history.json()["historical_check"]["status"] == "insufficient_history"
+    assert history.json()["historical_check"]["period_count"] == 1
     periods_url = path + "/periods"
     params = {key: request[key] for key in ("dataset", "schema_name", "table", "date_column")} | {"period": "week"}
     assert client.get(periods_url, headers=headers | {"X-Workspace-Owner": "other"}, params=params).status_code == 404
@@ -356,3 +362,41 @@ def test_attribution_coverage_deduplicates_dates_within_the_applied_scope(tmp_pa
         "observed_from": "2026-01-05", "observed_to": "2026-01-08"}
     assert report["coverage"]["comparison"]["contributing_days"] == 2
     assert report["change"] == "3"
+def test_dimension_scan_explains_logistics_changes(tmp_path):
+    database = tmp_path / "dispatch.duckdb"
+    with duckdb.connect(str(database)) as db:
+        db.execute("""
+            CREATE TABLE dispatch(day DATE, depot TEXT, carrier TEXT, parcels INTEGER);
+            INSERT INTO dispatch VALUES ('2025-01-01', 'north', 'road', 30), ('2025-01-01', 'south', 'air', 10),
+                                        ('2025-02-01', 'north', 'road', 10), ('2025-02-01', 'south', 'air', 20);
+        """)
+    report = attribution.compare_dataset(
+        database, "main", "dispatch", "day", "depot",
+        date(2025, 1, 1), date(2025, 2, 1), value_column="parcels", discover_dimensions=True,
+    )
+    assert report["dimension_scan"]["results"] == [{
+        "dimension": "carrier", "segments": 2,
+        "leading_segments": [{"segment": "road", "change": "-20"}, {"segment": "air", "change": "10"}],
+    }]
+
+
+def test_history_flags_energy_spike_and_suppresses_low_coverage(tmp_path):
+    database = tmp_path / "energy-history.duckdb"
+    with duckdb.connect(str(database)) as db:
+        db.execute("CREATE TABLE meter(day DATE, site TEXT, usage INTEGER)")
+        readings = [(date(2025, month, day), "campus", amount)
+                    for month, amount in enumerate([8, 10, 9, 11, 11, 10, 45], 1) for day in (1, 2)]
+        db.executemany("INSERT INTO meter VALUES (?, ?, ?)", readings)
+    options = {"value_column": "usage", "check_history": True}
+    report = attribution.compare_dataset(
+        database, "main", "meter", "day", "site", date(2025, 6, 1), date(2025, 7, 1), **options
+    )
+    history = report["historical_check"]
+    assert history["status"] == "unusual" and history["direction"] == "up"
+    assert history["method"] == "modified_z_score" and history["period_count"] == 6
+    with duckdb.connect(str(database)) as db:
+        db.execute("DELETE FROM meter WHERE day='2025-07-02'")
+    reduced = attribution.compare_dataset(
+        database, "main", "meter", "day", "site", date(2025, 6, 1), date(2025, 7, 1), **options
+    )
+    assert reduced["historical_check"]["status"] == "lower_coverage"

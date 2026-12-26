@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field
 from psycopg import OperationalError
 
 from platform_app import bi, business_attribution, contract_runner, evaluation_queue, impact, knowledge_review, metrics, operations, releases, script_drafts, semantic_review, store
-from platform_app import reconciliation
+from platform_app import reconciliation, workspace_jobs, workspace_publication
 from platform_app.asset_profile import inspect_asset
 from platform_app.contracts import RETAIL_PREPARE_MODE, RETAIL_REPAIR_MODES, plan
 from platform_app.evaluation_records import pass_statistics
@@ -47,7 +47,13 @@ async def lifespan(app):
         await asyncio.to_thread(store.migrate)
     except OperationalError:
         logging.getLogger(__name__).warning("Metadata is offline. Filesystem-backed reports remain available.")
-    yield
+    workers = [asyncio.create_task(workspace_jobs.schedule(execute_project_job)) for _ in range(2)]
+    try:
+        yield
+    finally:
+        for worker in workers:
+            worker.cancel()
+        await asyncio.gather(*workers, return_exceptions=True)
 
 
 app = FastAPI(title="数据开发工作台", lifespan=lifespan)
@@ -1347,22 +1353,33 @@ class PortableContractInput(BaseModel):
 
 @app.get("/v1/contract-runner/datasets")
 def portable_contract_datasets(actor=Depends(owner), x_workspace_owner: str = Header(default="", max_length=180)):
+    published = set(workspace_jobs.published_datasets(x_workspace_owner))
     return {"datasets": [name for name in contract_runner.registered_datasets()
-                         if portable_dataset_visible(name, x_workspace_owner)]}
+                         if portable_dataset_visible(name, x_workspace_owner, published)]}
 
 
 def portable_snapshot_prefix(workspace_owner):
     return f"snapshot-{digest(workspace_owner.encode()).hexdigest()[:24]}-"
 
 
-def portable_dataset_visible(name, workspace_owner):
+def portable_dataset_visible(name, workspace_owner, published=()):
+    if name.casefold().startswith("release-"):
+        return name in published
     return not name.startswith("snapshot-") or (bool(workspace_owner) and name.startswith(portable_snapshot_prefix(workspace_owner)))
 
 
 def portable_dataset(name, workspace_owner):
-    if not portable_dataset_visible(name, workspace_owner):
+    is_release = name.casefold().startswith("release-")
+    expected = workspace_jobs.publication_checksum(workspace_owner, name) if is_release else None
+    if not portable_dataset_visible(name, workspace_owner, {name} if expected else ()):
         raise LookupError("Unknown dataset")
-    return contract_runner.registered_dataset(name)
+    path = contract_runner.registered_dataset(name)
+    if is_release:
+        try:
+            workspace_publication.verify_publication(path, expected)
+        except (OSError, ValueError) as exc:
+            raise HTTPException(409, "发布数据集已变化或无法核验，请恢复原文件或重新发布。") from exc
+    return path
 
 
 class PortableSnapshotInput(BaseModel):
@@ -1482,6 +1499,31 @@ def portable_contract_run(payload: PortableContractInput, actor=Depends(owner),
     return execute_portable_contract(payload, workspace_owner=x_workspace_owner)
 
 
+class PortableTableInput(BaseModel):
+    dataset: str = Field(min_length=1, max_length=180)
+    schema_name: str = Field(min_length=1, max_length=256)
+    table: str = Field(min_length=1, max_length=256)
+
+
+@app.post("/v1/contract-runner/profile")
+def portable_table_profile(payload: PortableTableInput, actor=Depends(owner),
+                           x_workspace_owner: str = Header(default="", max_length=180)):
+    try:
+        source = portable_dataset(payload.dataset, x_workspace_owner)
+        revision = contract_runner.input_revision(source, payload, None)
+        profile = contract_runner.profile_dataset(source, payload.schema_name, payload.table)
+        contract_runner.verify_revision(revision, source, payload, None)
+        return profile | {"capture": contract_runner.snapshot_receipt(source), "input_revision": revision}
+    except LookupError as exc:
+        raise HTTPException(404, "找不到数据集或数据表") from exc
+    except contract_runner.InputRevisionChanged as exc:
+        raise HTTPException(409, "画像期间数据集发生变化，请重试") from exc
+    except duckdb.InterruptException as exc:
+        raise HTTPException(408, "数据画像超时，请缩小数据集") from exc
+    except (OSError, duckdb.Error) as exc:
+        raise HTTPException(422, "无法读取数据表画像") from exc
+
+
 @app.post("/v1/contract-runner/preflight")
 def portable_contract_preflight(payload: PortableContractInput, actor=Depends(owner),
                                 x_workspace_owner: str = Header(default="", max_length=180)):
@@ -1495,6 +1537,8 @@ def execute_portable_contract(payload, *, preflight=False, workspace_owner=""):
                    else contract_runner.run)
         options = {"preview_limit": payload.preview_limit, "preflight": preflight, "revision": payload.input_revision,
                    "capture_full_result": payload.capture_full_result}
+        if workspace_owner:
+            options["checkpoint_scope"] = workspace_owner
         if payload.right_dataset is not None:
             if execute is not reconciliation.run:
                 raise HTTPException(422, "仅对账任务可以选择第二个数据库")
@@ -1610,6 +1654,151 @@ class DatasetAttributionInput(ScopedAttributionSource):
     denominator_column: str | None = Field(default=None, min_length=1, max_length=256)
     baseline: date
     comparison: date
+    discover_dimensions: bool = False
+    check_history: bool = False
+
+
+class ProjectSubmission(BaseModel):
+    project: str = Field(min_length=1, max_length=100, pattern=r"\S")
+    task: PortableContractInput | DatasetAttributionInput
+
+
+class ProjectAction(BaseModel):
+    id: UUID
+    action: Literal["detail", "stop", "publish", "reject", "acknowledge", "check_now"]
+    incident: UUID | None = None
+    reason: str = Field(default="", max_length=500)
+
+
+def project_sources(task, workspace):
+    source = portable_dataset(task.dataset, workspace)
+    right = portable_dataset(task.right_dataset, workspace) if task.right_dataset else None
+    if right and not isinstance(task.contract, reconciliation.ReconciliationContract):
+        raise ValueError("仅对账任务支持第二个数据集")
+    for path in (source, right):
+        if path and contract_runner.snapshot_receipt(path)["mode"] not in {"local_file", "row_count_checked"}:
+            raise ValueError("后台发布需要本地库或已核对总行数的快照")
+    return source, right
+
+
+def execute_project_job(workspace, kind, spec, previous=None):
+    if kind == "monitor":
+        task = DatasetAttributionInput.model_validate(spec)
+        source = portable_dataset(task.dataset, workspace)
+        revision = contract_runner.input_revision(source, task, None)
+        if previous and previous.get("revision") == revision and previous["status"] != "timeout":
+            return previous
+        periods = business_attribution.dataset_periods(
+            source, task.schema_name, task.table, task.date_column, task.period, None,
+            filters=[(item.column, item.value) for item in task.filters],
+        )["periods"]
+        if len(periods) < 2:
+            return {"status": "insufficient_history", "revision": revision}
+        task.comparison, task.baseline = (date.fromisoformat(item["start"]) for item in periods[:2])
+        task.check_history = True
+        report = dataset_attribution(task, actor=workspace, x_workspace_owner=workspace)
+        contract_runner.verify_revision(revision, source, DatasetAttributionInput.model_validate(spec), None)
+        return {"status": report["historical_check"]["status"], "revision": revision,
+                "comparison": task.comparison.isoformat(),
+                "metric": report["metric"], "history": report["historical_check"],
+                "capture": report["capture"], "contributions": report["contributions"]}
+    task = PortableContractInput.model_validate(spec)
+    source, right = project_sources(task, workspace)
+    contract_runner.verify_revision(task.input_revision, source, task.contract, task.candidate, right)
+    preflight = execute_portable_contract(task, preflight=True, workspace_owner=workspace)
+    if preflight["status"] != "PREFLIGHT_READY":
+        return preflight
+    findings = {item["category"] for item in preflight["draft_findings"]}
+    report = execute_portable_contract(task, workspace_owner=workspace)
+    report["matched_guidance"] = [item for item in preflight["guidance"] if item["code"] in findings]
+    report["validator"] = list(reconciliation.CHECKPOINT_VALIDATOR)
+    contract_runner.verify_revision(task.input_revision, source, task.contract, task.candidate, right)
+    return report
+
+
+@app.get("/v1/contract-runner/projects")
+def project_list(actor=Depends(owner), x_workspace_owner: str = Header(min_length=1, max_length=180)):
+    return workspace_jobs.listing(x_workspace_owner)
+
+
+@app.post("/v1/contract-runner/projects", status_code=202)
+def submit_project(payload: ProjectSubmission, actor=Depends(owner),
+                   x_workspace_owner: str = Header(min_length=1, max_length=180)):
+    task = payload.task
+    try:
+        if isinstance(task, PortableContractInput):
+            source, right = project_sources(task, x_workspace_owner)
+            contract_runner.verify_revision(task.input_revision, source, task.contract, task.candidate, right)
+            task.input_revision = contract_runner.input_revision(source, task.contract, task.candidate, right)
+            task.capture_full_result = False
+            task.preview_limit = 0
+            kind = "build"
+        else:
+            portable_dataset(task.dataset, x_workspace_owner)
+            kind = "monitor"
+        return {"id": workspace_jobs.enqueue(x_workspace_owner, payload.project.strip(), kind, task)}
+    except LookupError as exc:
+        raise HTTPException(404, "数据集不存在") from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@app.post("/v1/contract-runner/project-action")
+def project_action(payload: ProjectAction, actor=Depends(owner),
+                   x_workspace_owner: str = Header(min_length=1, max_length=180)):
+    def verify(item):
+        task = PortableContractInput.model_validate(item["input"])
+        source, right = project_sources(task, x_workspace_owner)
+        contract_runner.verify_revision(task.input_revision, source, task.contract, task.candidate, right)
+        if item["report"]["status"] != "PASSED" or not item["report"].get("sql"):
+            raise ValueError("缺少已验证 SQL")
+        if item["report"].get("validator") != list(reconciliation.CHECKPOINT_VALIDATOR):
+            raise ValueError("校验程序已更新，请重新提交")
+        return task, source, right
+
+    try:
+        if payload.action == "check_now":
+            workspace_jobs.schedule_now(x_workspace_owner, str(payload.id))
+        elif payload.action != "detail":
+            if not payload.reason.strip():
+                raise ValueError("请填写操作原因")
+            if payload.action == "acknowledge":
+                if payload.incident is None:
+                    raise ValueError("请选择要确认的告警")
+                workspace_jobs.acknowledge(x_workspace_owner, str(payload.id), str(payload.incident), payload.reason.strip())
+            elif payload.action == "publish":
+                identifier = str(payload.id)
+                item = workspace_jobs.detail(x_workspace_owner, identifier)
+                if item["state"] != "review":
+                    raise ValueError("任务状态已更新，请刷新")
+                task, source, right = verify(item)
+                name = f"release-{uuid4().hex}.duckdb"
+                destination = contract_runner.DATASET_DIRECTORY.resolve() / name
+                committed = False
+                try:
+                    rows = workspace_publication.materialize(source, right, task.contract, item["report"], destination)
+                    publication = {"dataset": name, "schema_name": "main", "table": "result",
+                                   "rows": rows, "sha256": sha256(destination)}
+
+                    def approve(current):
+                        verify(current)
+                        return current["report"] | {"publication": publication}
+
+                    workspace_jobs.decide(x_workspace_owner, identifier, "publish", payload.reason.strip(), approve)
+                    committed = True
+                finally:
+                    if not committed:
+                        destination.unlink(missing_ok=True)
+                        destination.with_name(name + ".wal").unlink(missing_ok=True)
+            else:
+                workspace_jobs.decide(x_workspace_owner, str(payload.id), payload.action, payload.reason.strip(), verify)
+        return workspace_jobs.detail(x_workspace_owner, str(payload.id))
+    except LookupError as exc:
+        raise HTTPException(404, "找不到任务或数据集") from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except (OSError, duckdb.Error) as exc:
+        raise HTTPException(422, "无法生成发布数据集，审批仍待处理") from exc
 
 
 @app.get("/v1/contract-runner/attribution/periods")
@@ -1667,6 +1856,8 @@ def dataset_attribution(payload: DatasetAttributionInput, actor=Depends(owner),
             payload.baseline, payload.comparison, value_column=payload.value_column,
             denominator_column=payload.denominator_column, period=payload.period,
             filters=[(item.column, item.value) for item in payload.filters],
+            discover_dimensions=payload.discover_dimensions,
+            check_history=payload.check_history,
         )
         contract_runner.verify_revision(revision, source, payload, None)
         return report | {"capture": capture, "input_revision": revision}

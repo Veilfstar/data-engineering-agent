@@ -8,8 +8,10 @@ import re
 import sqlite3
 from contextlib import closing
 from datetime import date
+from difflib import get_close_matches
 from hashlib import sha256
 from pathlib import Path
+from threading import Timer
 from typing import Literal, get_args
 from uuid import UUID
 
@@ -18,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlglot import exp, parse
 from sqlglot.errors import SqlglotError
 
+from platform_app.contract_checkpoints import ContractCheckpoints
 from platform_app.lever import ROOT, sha256 as file_sha256
 from platform_app.model_projection import validate_projection
 
@@ -35,6 +38,7 @@ RepairScope = Literal[
     "ratio_aggregate", "period_comparison", "temporal_join", "reconciliation", "cross_file_reconciliation",
 ]
 PERIOD_COUNTS = ("baseline_rows", "comparison_rows")
+CHECKPOINT_VALIDATOR = (duckdb.__version__, file_sha256(Path(__file__)))
 
 
 class ContractModel(BaseModel):
@@ -606,8 +610,76 @@ def describe_dataset(database):
                        for (schema, table), fields in tables.items()], "truncated": len(columns) > 4000}
 
 
-def source_checks(db, contract):
-    columns = relation_columns(db, contract.schema_name, contract.table)
+def profile_dataset(database, schema, table):
+    """Return observed quality and declared relationships without disclosing row values."""
+    with open_database(database) as db:
+        db.begin()
+        columns = db.execute("""
+            SELECT column_name, data_type, is_nullable FROM information_schema.columns
+            WHERE table_catalog=current_database() AND table_schema=? AND table_name=?
+            ORDER BY ordinal_position LIMIT 65
+        """, [schema, table]).fetchall()
+        if not columns:
+            raise LookupError("Unknown table")
+        constraints = db.execute("""
+            SELECT constraint_type, constraint_column_names, referenced_table, referenced_column_names
+            FROM duckdb_constraints() WHERE database_name=current_database()
+              AND schema_name=? AND table_name=? AND constraint_type IN ('PRIMARY KEY', 'FOREIGN KEY', 'UNIQUE')
+            ORDER BY constraint_index LIMIT 65
+        """, [schema, table]).fetchall()
+        fields = columns[:64]
+        candidates = [name for name, kind, _ in fields
+                      if re.search(r"(^id$|_id$|_key$|_code$)", name, re.IGNORECASE)
+                      and (INTEGER.fullmatch(kind) or kind in {"UUID", "VARCHAR"})][:8]
+        relation = ".".join(map(identifier, (db.execute("SELECT current_database()").fetchone()[0], schema, table)))
+        projections = ["count(*)", *(f"count({identifier(name)})" for name, _, _ in fields),
+                       *(f"approx_count_distinct({identifier(name)})" for name in candidates)]
+        timer = Timer(15, db.interrupt)
+        timer.start()
+        try:
+            total, *counts = db.execute(f"SELECT {', '.join(projections)} FROM {relation}").fetchone()
+            primary = next((keys for kind, keys, _, _ in constraints if kind == "PRIMARY KEY"), [])
+            plausible = [name for name, distinct in zip(candidates, counts[len(fields):], strict=True)
+                         if name not in primary and total and distinct >= total * 0.8]
+            exact = []
+            if plausible:
+                exact = db.execute(
+                    "SELECT " + ", ".join(f"count(DISTINCT {identifier(name)})" for name in plausible)
+                    + f" FROM {relation}"
+                ).fetchone()
+        finally:
+            timer.cancel()
+            timer.join()
+    key_candidates = [name for name, distinct in zip(plausible, exact, strict=True) if distinct == total]
+    required = [name for name, _, nullable in fields if nullable == "NO"]
+    keys = set(primary + key_candidates)
+    keys.update(key for kind, names, _, _ in constraints if kind == "FOREIGN KEY" for key in names)
+    roles = {"time": [], "measure": [], "dimension": [], "identifier": []}
+    for name, kind, _ in fields:
+        if name in keys or re.search(r"(^id$|_id$|_key$|_code$)", name, re.IGNORECASE):
+            roles["identifier"].append(name)
+        elif kind in INSTANT_TYPES:
+            roles["time"].append(name)
+        elif NUMERIC.fullmatch(kind):
+            roles["measure"].append(name)
+        elif kind in {"BOOLEAN", "VARCHAR"}:
+            roles["dimension"].append(name)
+    return {
+        "rows": total,
+        "suggested_roles": roles,
+        "truncated": len(columns) > 64 or len(constraints) > 64,
+        "columns": [{"name": name, "type": kind, "null_rows": total - present}
+                    for (name, kind, _), present in zip(fields, counts[:len(fields)], strict=True)],
+        "constraints": [
+            {"type": kind, "columns": keys, "referenced_table": target, "referenced_columns": target_keys}
+            for kind, keys, target, target_keys in constraints[:64]
+        ],
+        "quality_candidates": {"declared_grain": primary, "declared_not_null": required,
+                               "observed_unique_columns": key_candidates},
+    }
+
+
+def source_checks(columns, contract):
     missing = sorted({field.source for field in contract.fields.values() if field.source.lower() not in columns})
     invalid_trim = sorted({field.source for field in contract.fields.values()
                            if field.trim and field.source.lower() in columns
@@ -637,9 +709,7 @@ def supports_filter(kind, rule):
     return False
 
 
-def relational_source_checks(db, contract):
-    by_alias = {"base": relation_columns(db, contract.schema_name, contract.table)}
-    by_alias.update({join.alias: relation_columns(db, join.schema_name, join.table) for join in contract.joins})
+def relational_source_checks(by_alias, contract):
     missing = {alias for alias, columns in by_alias.items() if not columns}
     bad_fields = []
     bad_keys = []
@@ -692,6 +762,26 @@ def relational_source_checks(db, contract):
             if types["event_time"] not in INSTANT_TYPES or len(set(types.values())) != 1:
                 checks["invalid_validity_columns"].append({"join": join.alias, "types": types})
     return checks
+
+
+def suggest_source_mappings(contract, columns_by_alias):
+    suggestions = []
+    for output, field in contract.fields.items():
+        if field.source is None:
+            continue
+        columns = columns_by_alias[field.relation]
+        if not columns or field.source.lower() in columns:
+            continue
+        compatible = [
+            name for name, kind in columns.items()
+            if (not field.trim or kind == "VARCHAR")
+            and (field.aggregate not in {"sum", "avg"} or NUMERIC.fullmatch(kind))
+        ]
+        matches = get_close_matches(field.source.lower(), compatible, n=3, cutoff=0.67)
+        if matches:
+            suggestions.append({"output": output, "relation": field.relation, "missing_column": field.source,
+                                "candidate_columns": matches})
+    return suggestions
 
 
 def check_temporal_history(db, join, right):
@@ -931,11 +1021,14 @@ def approved_scope_guidance(scope, enabled, path):
         if available != 2:
             return []
         rows = db.execute("""
-            SELECT pattern.code, scope.scope, scope.verified_occurrences, scope.reuse_count
-            FROM repair_scopes AS scope JOIN repair_patterns AS pattern ON scope.code=pattern.code
-            WHERE scope.scope=? AND scope.verified_occurrences>0 AND coalesce(scope.decision,pattern.status)='APPROVED'
-            ORDER BY scope.verified_occurrences DESC, pattern.code
-        """, (scope,))
+            SELECT pattern.code, ? AS scope, coalesce(scope.verified_occurrences,0) AS verified_occurrences,
+                   coalesce(scope.reuse_count,0) AS reuse_count,
+                   CASE WHEN scope.decision IS NULL THEN 'global_review' ELSE 'scope_review' END AS evidence_origin
+            FROM repair_patterns AS pattern
+            LEFT JOIN repair_scopes AS scope ON scope.code=pattern.code AND scope.scope=?
+            WHERE coalesce(scope.decision,pattern.status)='APPROVED'
+            ORDER BY verified_occurrences DESC, pattern.code
+        """, (scope, scope))
         return [dict(row) | {"guidance": PATTERNS[row["code"]]} for row in rows if row["code"] in enabled]
 
 
@@ -1133,33 +1226,50 @@ def capture_result(db, sql, *, differences_only=False):
     return {"result": {"columns": columns, "rows": rows}}
 
 
+def base_tables_only(db, relations):
+    tables = set(db.execute("""
+        SELECT lower(table_catalog), lower(table_schema), lower(table_name) FROM information_schema.tables
+        WHERE table_type='BASE TABLE'
+    """).fetchall())
+    return all(tuple(part.lower() for part in relation) in tables for relation in relations)
+
+
+def task_checkpoints(db, relations, knowledge, scope, revision, version=CHECKPOINT_VALIDATOR):
+    if scope and knowledge is not None and base_tables_only(db, relations):
+        return ContractCheckpoints(knowledge.with_name("contract-checkpoints.sqlite3"), scope, revision, version)
+    return None
+
+
 def run(database, contract, candidate, knowledge=None, *, preview_limit=0, preflight=False, revision=None,
-        capture_full_result=False):
+        capture_full_result=False, checkpoint_scope=None):
     if not 0 <= preview_limit <= 50:
         raise ValueError("Preview limit must be between 0 and 50")
-    if preflight:
+    if preflight or (checkpoint_scope and revision is None):
         revision = input_revision(database, contract, candidate)
     verify_revision(revision, database, contract, candidate)
     report = {"source": contract.relation, "grain": contract.grain or contract.group_by, "model_calls": 0}
+    resumed = []
     with open_database(database) as db:
         db.begin()
         catalog = db.execute("SELECT current_database()").fetchone()[0]
-        report["source_checks"] = relational_source_checks(db, contract) if contract.relational else source_checks(db, contract)
-        if any(report["source_checks"].values()):
-            report.update(status="SOURCE_CONTRACT_FAILED")
-            return report
-        if contract.filters or contract.min_input_rows or contract.periods:
-            input_checks = check_input_population(db, contract, catalog)
-            report["input_checks"] = input_checks
-            if input_checks["qualified_rows"] < contract.min_input_rows or input_checks.get("missing_required_period"):
-                report.update(status="INPUT_CONTRACT_FAILED")
+        relations = {"base": (contract.schema_name, contract.table)}
+        relations.update({join.alias: (join.schema_name, join.table) for join in contract.joins})
+        checkpoints = task_checkpoints(db, [(catalog, *relation) for relation in relations.values()],
+                                       knowledge, checkpoint_scope, revision)
+        verified_input = checkpoints.load("inputs") if checkpoints else None
+        if verified_input is not None:
+            report.update(verified_input)
+            resumed.append("inputs")
+        else:
+            input_report = validate_contract_inputs(db, contract, catalog, relations)
+            report.update(input_report)
+            if "status" in input_report:
                 return report
+            if checkpoints:
+                verify_revision(revision, database, contract, candidate)
+                checkpoints.save("inputs", input_report)
         problems = {}
         if contract.relational:
-            report["join_checks"] = check_join_cardinality(db, contract, catalog)
-            if not all(check["passed"] for check in report["join_checks"]):
-                report.update(status="JOIN_DATA_CONTRACT_FAILED")
-                return report
             sql = compile_relational(contract, catalog)
             problems = compare_draft(candidate, sql, catalog, contract) if candidate else {}
         elif candidate is None:
@@ -1177,24 +1287,61 @@ def run(database, contract, candidate, knowledge=None, *, preview_limit=0, prefl
         if preflight:
             guidance = approved_contract_guidance(contract, knowledge) if knowledge is not None else []
             verify_revision(revision, database, contract, candidate)
+            if resumed:
+                report["resumed_stages"] = resumed
             return preflight_result(report, contract.repair_scope, problems, guidance, candidate, revision)
-        checks = check_projection(db, contract, sql)
+        output_stage = "output:" + sha256(sql.encode("utf8")).hexdigest()
+        cache_output = checkpoints and (contract.relational or candidate is None)
+        checks = checkpoints.load(output_stage) if cache_output else None
+        if checks is None:
+            checks = check_projection(db, contract, sql)
+            if cache_output and checks["passed"]:
+                verify_revision(revision, database, contract, candidate)
+                checkpoints.save(output_stage, checks)
+        else:
+            resumed.append("output_quality")
         preview = preview_output(db, contract, sql, preview_limit, checks["rows"]) if checks["passed"] and preview_limit else None
         captured = capture_result(db, sql) if capture_full_result and checks["passed"] else {}
     verify_revision(revision, database, contract, candidate)
     report.update(status="PASSED" if checks["passed"] else "OUTPUT_CONTRACT_FAILED", checks=checks, sql=sql)
+    if not checks["passed"]:
+        report["next_action"] = "review_output_quality"
     action = "recompiled_declared_relational_contract" if contract.relational else "recompiled_explicit_mapping"
     attach_repair_results(report, problems, action, contract.repair_scope, database, knowledge)
+    if resumed:
+        report["resumed_stages"] = resumed
     if preview is not None:
         report["preview"] = preview
     report.update(captured)
     return report
 
 
+def validate_contract_inputs(db, contract, catalog, relations):
+    catalogs = {relation: relation_columns(db, *relation) for relation in dict.fromkeys(relations.values())}
+    columns = {alias: catalogs[relation] for alias, relation in relations.items()}
+    checks = (relational_source_checks(columns, contract) if contract.relational
+              else source_checks(columns["base"], contract))
+    report = {"source_checks": checks}
+    if any(checks.values()):
+        return report | {"status": "SOURCE_CONTRACT_FAILED", "next_action": "review_source_mapping",
+                         "mapping_suggestions": suggest_source_mappings(contract, columns)}
+    if contract.filters or contract.min_input_rows or contract.periods:
+        population = check_input_population(db, contract, catalog)
+        report["input_checks"] = population
+        if population["qualified_rows"] < contract.min_input_rows or population.get("missing_required_period"):
+            return report | {"status": "INPUT_CONTRACT_FAILED", "next_action": "review_input_population"}
+    if contract.relational:
+        joins = check_join_cardinality(db, contract, catalog)
+        report["join_checks"] = joins
+        if not all(check["passed"] for check in joins):
+            return report | {"status": "JOIN_DATA_CONTRACT_FAILED", "next_action": "review_join_keys_and_grain"}
+    return report
+
+
 def preflight_result(report, scope, findings, guidance, candidate, revision):
     approved = {item["code"] for item in guidance}
     report.update(status="PREFLIGHT_READY", scope=scope, guidance=guidance, candidate_provided=bool(candidate),
-                  input_revision=revision)
+                  input_revision=revision, next_action="recompile_and_verify" if findings else "verify_output")
     report["draft_findings"] = [
         {"category": code, "affected": affected, "approved_guidance": code in approved}
         for code, affected in findings.items()

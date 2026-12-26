@@ -112,6 +112,7 @@ export const createDataFoundryToolRegistry = (input: CreateDataFoundryToolRegist
   };
   const resultMetadata = new WeakMap<object, { datasourceId: string; stepId: string }>();
   const sqlResultCache = new Map<string, RawSqlToolResult>();
+  const schemaRequests = new Map<string, Promise<InspectSchemaResult>>();
 
   const listDataSources = async (toolInput: { enabled_only?: boolean } = {}): Promise<unknown> => {
     throwIfAborted(input.abortSignal);
@@ -155,20 +156,31 @@ export const createDataFoundryToolRegistry = (input: CreateDataFoundryToolRegist
     }));
 
     try {
-      const result = await input.dataGateway.inspectSchema({
-        user_id: input.runContext.user_id,
-        ...(input.runContext.workspace_id ? { workspace_id: input.runContext.workspace_id } : {}),
-        datasource_id: datasourceId,
-        ...(toolInput.table_names ? { table_names: toolInput.table_names } : {}),
-        ...(input.abortSignal ? { signal: input.abortSignal } : {})
-      });
-      const schema_id = `schema_${randomUUID()}`;
-      state.schema_capabilities.set(schema_id, {
-        datasource_id: datasourceId,
-        ...(result.dialect ? { dialect: result.dialect } : {}),
-        schema_id
-      });
-      const rawResult = { ...result, schema_id };
+      const key = JSON.stringify([datasourceId, toolInput.table_names ?? null]);
+      let request = schemaRequests.get(key);
+      if (!request) {
+        request = input.dataGateway.inspectSchema({
+          user_id: input.runContext.user_id,
+          ...(input.runContext.workspace_id ? { workspace_id: input.runContext.workspace_id } : {}),
+          datasource_id: datasourceId,
+          ...(toolInput.table_names ? { table_names: toolInput.table_names } : {}),
+          ...(input.abortSignal ? { signal: input.abortSignal } : {})
+        }).then(result => {
+          const schema_id = `schema_${randomUUID()}`;
+          state.schema_capabilities.set(schema_id, {
+            datasource_id: datasourceId,
+            ...(result.dialect ? { dialect: result.dialect } : {}),
+            schema_id
+          });
+          return { ...result, schema_id };
+        }).catch(error => {
+          if (schemaRequests.get(key) === request) schemaRequests.delete(key);
+          throw error;
+        });
+        if (schemaRequests.size < 16) schemaRequests.set(key, request);
+      }
+      const rawResult = { ...await request };
+      throwIfAborted(input.abortSignal);
       resultMetadata.set(rawResult, { datasourceId, stepId });
       return rawResult;
     } catch (error) {

@@ -17,6 +17,8 @@ export type AttributionInput = {
   dataset: string; schema_name: string; table: string; date_column: string; dimension: string;
   value_column: string | null; denominator_column?: string; baseline: string; comparison: string; period: PeriodKind;
   filters?: ScopeFilter[];
+  discover_dimensions?: boolean;
+  check_history?: boolean;
 };
 type Segment = { segment: string | null; baseline: string | null; comparison: string | null; change: string;
   net_share_pct: number | null; within_pp?: string; mix_pp?: string;
@@ -29,6 +31,18 @@ export type AttributionReport = {
   metric_kind?: "additive" | "rate"; within_pp?: string; mix_pp?: string;
   filters?: ScopeFilter[];
   contributions?: ContributionSummary;
+  historical_check?: {
+    status: "timeout" | "insufficient_history" | "lower_coverage" | "uncertain_variability" | "unusual" | "within_history";
+    period_count?: number; observed?: string; median?: string; difference?: string;
+    observed_days?: number; historical_observed_days_min?: number; excluded_periods?: number;
+    score?: string | null; threshold?: string; method?: "modified_z_score" | "constant_history";
+  };
+  dimension_scan?: {
+    results: { dimension: string; segments: number; leading_segments: { segment: string | null; change: string }[] }[];
+    skipped: string[];
+    truncated: boolean;
+    timed_out: boolean;
+  };
   segments: Segment[]; coverage: { baseline: Coverage; comparison: Coverage };
   capture: { mode: "local_file" | "row_count_checked" | "sample" | "unverified" };
   sessionId?: string;
@@ -38,6 +52,14 @@ export type AttributionReport = {
 const numeric = /^(?:U?(?:TINYINT|SMALLINT|INTEGER|BIGINT|HUGEINT)|DECIMAL\(\d+,\d+\)|FLOAT|DOUBLE)$/u;
 const selectClass = "w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm";
 const sampleScope = { sample: "结果仅覆盖当前样本。", unverified: "快照证据不可用，结果仅反映当前文件中的记录。" };
+const historicalStatuses = {
+  unusual: "对比期超出历史波动范围",
+  within_history: "对比期处于历史波动范围内",
+  timeout: "历史检查超时",
+  insufficient_history: "有效历史不足，至少需要六期",
+  lower_coverage: "对比期观测天数少于历史各期，暂无法判断",
+  uncertain_variability: "历史波动集中，暂无法估计阈值",
+};
 
 function rateValue(value: string | null | undefined, suffix: string) {
   if (value == null) return "—";
@@ -58,7 +80,8 @@ function filterValueLabel(item: FilterValue) {
   return `${item.value === null ? "空白分组" : JSON.stringify(item.value)}（${count}）`;
 }
 
-export function AttributionPanel({ dataset, table, sessions, run }: {
+export function AttributionPanel({ dataset, table, sessions, run, monitor }: {
+  monitor: (input: AttributionInput) => void;
   dataset: string;
   table: Table;
   sessions: SessionListItemDto[];
@@ -69,6 +92,8 @@ export function AttributionPanel({ dataset, table, sessions, run }: {
   const measures = table.columns.filter(({ type }) => numeric.test(type));
   const [dateColumn, setDateColumn] = useState(dateOptions.find(({ type }) => type !== "VARCHAR")?.name ?? dateOptions[0]?.name ?? "");
   const [dimension, setDimension] = useState("");
+  const [discoverDimensions, setDiscoverDimensions] = useState(false);
+  const [checkHistory, setCheckHistory] = useState(false);
   const [metricKind, setMetricKind] = useState<"count" | "sum" | "rate">("count");
   const [valueColumn, setValueColumn] = useState("");
   const [denominatorColumn, setDenominatorColumn] = useState("");
@@ -93,6 +118,7 @@ export function AttributionPanel({ dataset, table, sessions, run }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [report, setReport] = useState<AttributionReport>();
+  const [lastInput, setLastInput] = useState<AttributionInput>();
   const [contributionFilter, setContributionFilter] = useState<ContributionFilter>("all");
 
   useEffect(() => {
@@ -188,10 +214,14 @@ export function AttributionPanel({ dataset, table, sessions, run }: {
     setBusy(true);
     try {
       const sessionId = destination === "preview" ? undefined : destination === "new" ? "" : destination;
-      const result = await run({ dataset, schema_name: table.schema_name, table: table.table,
+      const input: AttributionInput = { dataset, schema_name: table.schema_name, table: table.table,
         date_column: dateColumn, dimension, value_column: metricKind === "count" ? null : valueColumn,
         ...(metricKind === "rate" ? { denominator_column: denominatorColumn } : {}),
-        baseline, comparison, period, ...(filters.length ? { filters } : {}) }, sessionId);
+        baseline, comparison, period, ...(filters.length ? { filters } : {}),
+        ...(discoverDimensions ? { discover_dimensions: true } : {}),
+        ...(checkHistory ? { check_history: true } : {}) };
+      const result = await run(input, sessionId);
+      setLastInput(input);
       setReport(result);
       setContributionFilter("all");
       if (result.sessionId) {
@@ -355,6 +385,16 @@ export function AttributionPanel({ dataset, table, sessions, run }: {
           {sessions.map(session => <option key={session.id} value={session.id}>{session.title ?? session.id}</option>)}
         </select>
       </label>
+      <label className="flex items-center gap-2 text-sm sm:col-span-3">
+        <input type="checkbox" checked={discoverDimensions} disabled={busy}
+          onChange={event => setDiscoverDimensions(event.target.checked)} />
+        同时扫描其他分类维度（最多五个）
+      </label>
+      <label className="flex items-center gap-2 text-sm sm:col-span-3">
+        <input type="checkbox" checked={checkHistory} disabled={busy}
+          onChange={event => setCheckHistory(event.target.checked)} />
+        检查对比期指标是否偏离最近十二期
+      </label>
       <button className="justify-self-start rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-white disabled:opacity-50" type="submit"
         disabled={busy || loadingPeriods || !dateColumn || !dimension || !baseline || !comparison ||
           (metricKind !== "count" && !valueColumn) || (metricKind === "rate" && !denominatorColumn)}>
@@ -363,6 +403,34 @@ export function AttributionPanel({ dataset, table, sessions, run }: {
     </form>
     {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
     {report && <>
+      {lastInput && <button type="button" className="justify-self-start rounded-lg border border-border px-3 py-2 text-sm"
+        onClick={() => monitor(lastInput)}>每小时检查此数据集最新一期 · 工作台告警</button>}
+      {report.historical_check && <details open className="rounded-lg border border-border p-3 text-sm">
+        <summary className="font-semibold">{historicalStatuses[report.historical_check.status]}</summary>
+        {report.historical_check.period_count !== undefined &&
+          <p>有效历史 {report.historical_check.period_count} 期
+            {Boolean(report.historical_check.excluded_periods) && ` · 排除无效观测 ${report.historical_check.excluded_periods} 期`}</p>}
+        {report.historical_check.median !== undefined && <p>
+          历史中位数 {rateValue(report.historical_check.median, report.metric_kind === "rate" ? "%" : "")}
+          {" · "}对比期观测 {report.historical_check.observed_days} 天
+        </p>}
+        {report.historical_check.method === "constant_history" && <p>历史有效期间的指标值相同。</p>}
+        {report.historical_check.score != null && <p>修正 Z 分数 {rateValue(report.historical_check.score, "")}
+          {" · "}阈值 ±{report.historical_check.threshold}</p>}
+      </details>}
+      {report.dimension_scan && <details open className="rounded-lg border border-border p-3 text-sm">
+        <summary className="font-semibold">其他维度的主要贡献</summary>
+        {report.dimension_scan.results.length === 0 && <p>没有筛出可比较的维度。</p>}
+        <ul className="mt-2 grid gap-2">
+          {report.dimension_scan.results.map(item => <li key={item.dimension}>
+            {item.dimension}（{item.segments} 组） {item.leading_segments.map(row =>
+              `${row.segment ?? "空值"} ${rateValue(row.change, report.metric_kind === "rate" ? " 个百分点" : "")}`).join("、") || "各组持平"}
+          </li>)}
+        </ul>
+        {report.dimension_scan.truncated && <p>按字段名扫描前五个候选维度。</p>}
+        {report.dimension_scan.timed_out && <p>扩展扫描达到时间上限，显示已完成的维度。</p>}
+        {report.dimension_scan.skipped.length > 0 && <p>无法比较 {report.dimension_scan.skipped.join("、")}</p>}
+      </details>}
       {report.filters?.length ? <p className="break-all text-sm text-muted">业务范围 {report.filters.map(filterLabel).join("；")}</p> : null}
       {canDrill && <label className="flex flex-wrap items-center gap-2 text-sm">下钻维度
         <select className={`${selectClass} sm:w-auto`} value={drillDimension} onChange={event => setDrillDimension(event.target.value)}>

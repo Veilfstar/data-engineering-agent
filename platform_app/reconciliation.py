@@ -3,6 +3,8 @@
 import re
 from contextlib import contextmanager
 from decimal import Decimal
+from hashlib import sha256
+from pathlib import Path
 from typing import Literal
 
 import duckdb
@@ -23,6 +25,7 @@ STATUSES = ("MATCHED", "LEFT_ONLY", "RIGHT_ONLY", "MISMATCH", "INVALID_VALUE")
 FLOAT_TYPES = {"FLOAT", "DOUBLE"}
 DECIMAL_TYPE = re.compile(r"DECIMAL\(\d+,\s*(\d+)\)")
 KEY_TYPES = runner.INSTANT_TYPES | {"VARCHAR", "UUID", "BOOLEAN"}
+CHECKPOINT_VALIDATOR = (*runner.CHECKPOINT_VALIDATOR, runner.file_sha256(Path(__file__)))
 
 
 class ReconciliationInput(runner.ContractModel):
@@ -335,9 +338,15 @@ def check_group_gate(db, sql, gate):
 
 
 @contextmanager
-def open_sources(database, right_database):
+def open_sources(database, right_database, *, output=None):
+    allowed_output = [str(output) + suffix for suffix in ("", ".wal", ".wal.checkpoint")] if output else []
     if right_database is None:
-        with runner.open_database(database) as db:
+        connection = (duckdb.connect(str(database.resolve()), read_only=True) if output
+                      else runner.open_database(database))
+        with connection as db:
+            if allowed_output:
+                db.execute("SET allowed_paths = ?", [allowed_output])
+                db.execute("SET enable_external_access = false")
             catalog = db.execute("SELECT current_database()").fetchone()[0]
             yield db, {"left": catalog, "right": catalog}
         return
@@ -347,7 +356,7 @@ def open_sources(database, right_database):
     paths = {"left": str(left), "right": str(right)}
     allowed = [item for path in paths.values() for item in (path, path + ".wal")]
     with duckdb.connect() as db:
-        db.execute("SET allowed_paths = ?", [allowed])
+        db.execute("SET allowed_paths = ?", [allowed + allowed_output])
         db.execute("SET enable_external_access = false")
         catalogs = {side: f"source_{side}" for side in paths}
         for side, path in paths.items():
@@ -356,10 +365,10 @@ def open_sources(database, right_database):
 
 
 def run(database, contract, candidate, knowledge=None, *, preview_limit=0, right_database=None, preflight=False,
-        revision=None, capture_full_result=False):
+        revision=None, capture_full_result=False, checkpoint_scope=None):
     if not 0 <= preview_limit <= 50:
         raise ValueError("Preview limit must be between 0 and 50")
-    if preflight or (revision is None and contract.reject_sample_snapshots):
+    if preflight or (revision is None and (contract.reject_sample_snapshots or checkpoint_scope)):
         revision = runner.input_revision(database, contract, candidate, right_database)
     runner.verify_revision(revision, database, contract, candidate, right_database)
     report = {"task": contract.task, "model_calls": 0}
@@ -372,9 +381,13 @@ def run(database, contract, candidate, knowledge=None, *, preview_limit=0, right
         return report | {"status": "RECONCILIATION_SNAPSHOT_INCOMPLETE"}
     if cross_file:
         report["source_mode"] = "cross_file"
+    resumed = []
     with open_sources(database, right_database) as (db, catalogs):
         db.begin()
         catalog = db.execute("SELECT current_database()").fetchone()[0]
+        relations = [(catalogs[side], getattr(contract, side).schema_name, getattr(contract, side).table)
+                     for side in ("left", "right")]
+        checkpoints = runner.task_checkpoints(db, relations, knowledge, checkpoint_scope, revision, CHECKPOINT_VALIDATOR)
         source_checks, types = inspect_sources(db, contract, catalogs)
         report["source_checks"] = source_checks
         if any(source_checks.values()):
@@ -383,10 +396,17 @@ def run(database, contract, candidate, knowledge=None, *, preview_limit=0, right
             side: population_sql(getattr(contract, side), catalogs[side], cross_file)
             for side in ("left", "right")
         }
-        input_checks = {
-            "left": check_keys(db, populations["left"], [key.left for key in contract.keys], contract.left.min_rows),
-            "right": check_keys(db, populations["right"], [key.right for key in contract.keys], contract.right.min_rows),
-        }
+        input_checks = checkpoints.load("inputs") if checkpoints else None
+        if input_checks is None:
+            input_checks = {
+                "left": check_keys(db, populations["left"], [key.left for key in contract.keys], contract.left.min_rows),
+                "right": check_keys(db, populations["right"], [key.right for key in contract.keys], contract.right.min_rows),
+            }
+            if checkpoints and all(side["passed"] for side in input_checks.values()):
+                runner.verify_revision(revision, database, contract, candidate, right_database)
+                checkpoints.save("inputs", input_checks)
+        else:
+            resumed.append("inputs")
         report["reconciliation_inputs"] = input_checks
         if not all(side["passed"] for side in input_checks.values()):
             return report | {"status": "RECONCILIATION_INPUT_FAILED"}
@@ -395,12 +415,22 @@ def run(database, contract, candidate, knowledge=None, *, preview_limit=0, right
         if preflight:
             guidance = approved_guidance(contract, knowledge, cross_file=cross_file) if knowledge is not None else []
             runner.verify_revision(revision, database, contract, candidate, right_database)
+            if resumed:
+                report["resumed_stages"] = resumed
             return runner.preflight_result(report, task_scope(cross_file), findings, guidance, candidate, revision)
-        checks = count_differences(db, sql, contract)
-        if contract.group_gate:
-            groups = check_group_gate(db, sql, contract.group_gate)
-            checks["group_gate"] = groups
-            checks["passed"] = checks["passed"] and groups["failed_groups"] == 0
+        output_stage = "output:" + sha256(sql.encode()).hexdigest()
+        checks = checkpoints.load(output_stage) if checkpoints else None
+        if checks is None:
+            checks = count_differences(db, sql, contract)
+            if contract.group_gate:
+                groups = check_group_gate(db, sql, contract.group_gate)
+                checks["group_gate"] = groups
+                checks["passed"] = checks["passed"] and groups["failed_groups"] == 0
+            if checkpoints and not checks.get("group_gate", {}).get("examples"):
+                runner.verify_revision(revision, database, contract, candidate, right_database)
+                checkpoints.save(output_stage, checks)
+        else:
+            resumed.append("output_quality")
         counts = checks["counts"]
         differences = sum(count for name, count in counts.items() if name != "MATCHED")
         preview = preview_differences(db, sql, contract, preview_limit, differences) if preview_limit else None
@@ -415,6 +445,8 @@ def run(database, contract, candidate, knowledge=None, *, preview_limit=0, right
     ) else set()
     runner.attach_repair_results(report, findings, "recompiled_reconciliation_contract", task_scope(cross_file),
                                  database, knowledge, insufficient_coverage=insufficient, right_database=right_database)
+    if resumed:
+        report["resumed_stages"] = resumed
     if preview is not None:
         report["preview"] = preview
     report.update(captured)

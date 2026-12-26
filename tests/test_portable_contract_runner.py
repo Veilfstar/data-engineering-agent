@@ -6,8 +6,77 @@ from pydantic import ValidationError
 
 from platform_app.contract_runner import (
     ProjectionContract, approved_projection_guidance, knowledge_db, list_repair_patterns, review_repair_pattern, run,
-    approved_contract_guidance, compile_relational, list_repair_evidence, registered_dataset,
+    approved_contract_guidance, compile_relational, list_repair_evidence, profile_dataset, registered_dataset,
 )
+
+
+def test_profile_uses_declared_constraints_and_observed_keys(tmp_path):
+    database = tmp_path / "fleet.duckdb"
+    with duckdb.connect(str(database)) as db:
+        db.execute("""
+            CREATE TABLE depots(depot_id INTEGER PRIMARY KEY);
+            CREATE TABLE inspections(check_id INTEGER PRIMARY KEY, depot_id INTEGER REFERENCES depots(depot_id),
+                                     external_key VARCHAR, outcome VARCHAR);
+            INSERT INTO depots VALUES (1);
+            INSERT INTO inspections VALUES (1, 1, 'a', NULL), (2, 1, 'b', 'pass');
+        """)
+    profile = profile_dataset(database, "main", "inspections")
+    assert profile["rows"] == 2
+    assert profile["quality_candidates"] == {
+        "declared_grain": ["check_id"], "declared_not_null": ["check_id"],
+        "observed_unique_columns": ["external_key"],
+    }
+    assert profile["columns"][-1]["null_rows"] == 1
+    assert profile["constraints"][-1]["referenced_table"] == "depots"
+
+
+def test_globally_reviewed_pattern_can_transfer_to_new_contract_shape(tmp_path):
+    source = tmp_path / "energy.duckdb"
+    knowledge = tmp_path / "knowledge.sqlite3"
+    with duckdb.connect(str(source)) as db:
+        db.execute("CREATE TABLE meter(region VARCHAR, reading INTEGER); INSERT INTO meter VALUES ('north', 8)")
+    fields = {"region": {"source": "region"}, "reading": {"source": "reading", "aggregate": "sum"}}
+    contract = ProjectionContract(schema_name="main", table="meter", fields=fields, group_by=["region"])
+    draft = compile_relational(contract).replace("sum(", "avg(")
+    assert run(source, contract, draft, knowledge)["repair"]["category"] == "AGGREGATION_CONTRACT"
+    review_repair_pattern("AGGREGATION_CONTRACT", True, knowledge)
+    other = ProjectionContract(schema_name="main", table="meter",
+                               fields={"reading": fields["reading"]}, group_by=[])
+    report = run(source, other, None, knowledge, preflight=True)
+    assert report["next_action"] == "verify_output"
+    assert report["guidance"][0]["evidence_origin"] == "global_review"
+
+
+def test_contract_checkpoint_resumes_after_interrupted_preview(tmp_path, monkeypatch):
+    from platform_app import contract_runner as runner
+
+    source = tmp_path / "laboratory.duckdb"
+    knowledge = tmp_path / "repair.sqlite3"
+    with duckdb.connect(str(source)) as db:
+        db.execute("CREATE TABLE samples(id INTEGER); INSERT INTO samples VALUES (1), (2)")
+    contract = ProjectionContract(schema_name="main", table="samples", grain=["id"],
+                                  fields={"id": {"source": "id"}})
+    preflight = run(source, contract, None, knowledge, preflight=True, checkpoint_scope="lab-a")
+
+    def interrupted(*args):
+        raise TimeoutError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(runner, "preview_output", interrupted)
+        with pytest.raises(TimeoutError):
+            run(source, contract, None, knowledge, preview_limit=1, checkpoint_scope="lab-a",
+                revision=preflight["input_revision"])
+    resumed = run(source, contract, None, knowledge, preview_limit=1, checkpoint_scope="lab-a")
+    assert resumed["resumed_stages"] == ["inputs", "output_quality"]
+    assert resumed["preview"]["rows"] == [("1",)]
+    other_workspace = run(source, contract, None, knowledge, checkpoint_scope="lab-b")
+    assert "resumed_stages" not in other_workspace
+
+    with duckdb.connect(str(source)) as db:
+        db.execute("INSERT INTO samples VALUES (2)")
+    changed = run(source, contract, None, knowledge, checkpoint_scope="lab-a")
+    assert changed["status"] == "OUTPUT_CONTRACT_FAILED"
+    assert "resumed_stages" not in changed
 
 
 def test_validated_projection_repairs_transfer_across_domains(tmp_path):
@@ -617,6 +686,11 @@ def test_workbench_contract_api(transit, tmp_path, monkeypatch):
     assert datasets == {"datasets": [database.name]}
     catalog = client.get("/v1/contract-runner/catalog", params={"dataset": database.name}, headers=headers).json()
     assert catalog["tables"][0]["columns"][-1] == {"name": "label", "type": "VARCHAR"}
+    profile_url = "/v1/contract-runner/profile"
+    table_input = {"dataset": database.name, "schema_name": raw["schema_name"], "table": raw["table"]}
+    assert client.post(profile_url, json=table_input).status_code == 401
+    assert client.post(profile_url, headers=headers, json=table_input).json()["rows"] > 0
+    assert client.post(profile_url, headers=headers, json=table_input | {"table": "missing"}).status_code == 404
     payload = {"dataset": database.name, "contract": raw, "preview_limit": 1}
     response = client.post("/v1/contract-runner/run", headers=headers, json=payload)
     assert response.status_code == 200 and response.json()["status"] == "PASSED"

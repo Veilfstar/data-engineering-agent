@@ -9,6 +9,10 @@ export const dynamic = "force-dynamic";
 const routes: Record<string, { path: string; method: string }> = {
   datasets: { path: "/v1/contract-runner/datasets", method: "GET" },
   catalog: { path: "/v1/contract-runner/catalog", method: "GET" },
+  profile: { path: "/v1/contract-runner/profile", method: "POST" },
+  projects: { path: "/v1/contract-runner/projects", method: "GET" },
+  submit: { path: "/v1/contract-runner/projects", method: "POST" },
+  decision: { path: "/v1/contract-runner/project-action", method: "POST" },
   upload: { path: "/v1/contract-runner/datasets", method: "POST" },
   preflight: { path: "/v1/contract-runner/preflight", method: "POST" },
   attribution: { path: "/v1/contract-runner/attribution", method: "POST" },

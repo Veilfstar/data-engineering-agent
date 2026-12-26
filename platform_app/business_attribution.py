@@ -5,6 +5,9 @@ from datetime import date
 from decimal import Decimal, localcontext
 from fractions import Fraction
 from math import isfinite
+from statistics import median
+from threading import Timer
+from time import monotonic
 
 import duckdb
 
@@ -380,7 +383,8 @@ def period_coverage(rows, periods):
 
 
 def compare_dataset(database, schema, table, date_column, dimension, baseline, comparison, *,
-                    value_column=None, denominator_column=None, period="month", filters=()):
+                    value_column=None, denominator_column=None, period="month", filters=(), discover_dimensions=False,
+                    check_history=False):
     periods = validate_periods(baseline, comparison, period)
     with runner.open_database(database) as db:
         columns = runner.relation_columns(db, schema, table)
@@ -396,25 +400,148 @@ def compare_dataset(database, schema, table, date_column, dimension, baseline, c
             raise ValueError("求和指标必须选择数值列")
         relation = f"{runner.identifier(schema)}.{runner.identifier(table)}"
         value = runner.identifier(value_column) if value_column else "1"
-        identifiers = (db, relation, runner.identifier(date_column), runner.identifier(dimension), value)
-        if denominator_column:
-            rows = aggregate_rate(*identifiers, runner.identifier(denominator_column), baseline, comparison, period=period,
-                                  scope=scope, scope_params=params)
-        else:
-            rows = aggregate(*identifiers, baseline, comparison, period=period, limit=1000, scope=scope,
-                             scope_params=params, include_coverage=True)
-    if len(rows) > 1000:
-        raise ValueError("两个期间合计超过 1,000 个分组，请选择粒度更粗的维度")
-    if any(name is not None and len(name) > 512 for name, *_ in rows):
-        raise ValueError("分组名称超过 512 个字符，请选择更短的维度字段")
+        def analyze(field):
+            identifiers = (db, relation, runner.identifier(date_column), runner.identifier(field), value)
+            if denominator_column:
+                rows = aggregate_rate(*identifiers, runner.identifier(denominator_column), baseline, comparison,
+                                      period=period, scope=scope, scope_params=params)
+            else:
+                rows = aggregate(*identifiers, baseline, comparison, period=period, limit=1000, scope=scope,
+                                 scope_params=params, include_coverage=True)
+            return summarize_dataset_dimension(rows, periods, bool(denominator_column), bool(applied))
+
+        db.begin()
+        report = analyze(dimension)
+        if check_history:
+            report["historical_check"] = historical_check(
+                db, relation, runner.identifier(date_column), value,
+                runner.identifier(denominator_column) if denominator_column else None,
+                comparison, period, scope, params,
+            )
+        if discover_dimensions:
+            excluded = {name.lower() for name in (date_column, dimension, value_column, denominator_column) if name}
+            excluded.update(name.lower() for name, _ in filters)
+            candidates = [name for name, kind in sorted(columns.items()) if name not in excluded
+                          and kind in {"VARCHAR", "BOOLEAN"} and not name.endswith(("_id", "_key"))]
+            report["dimension_scan"] = scan_dimensions(db, candidates, analyze)
     rate = denominator_column is not None
-    report = summarize_rate(rows) if rate else summarize(rows, allow_empty_period=bool(applied))
-    coverage = period_coverage(rows, periods)
-    if any(not side["contributing_rows"] and (side["rows"] or not applied) for side in coverage.values()):
-        raise ValueError("至少一个期间的指标值全部为空")
     metric = f"{value_column} / {denominator_column}" if rate else f"求和 · {value_column}" if value_column else "记录数"
     if period == "month":
         periods.update(baseline_month=baseline.isoformat(), comparison_month=comparison.isoformat())
     return report | periods | {"source": f"{schema}.{table}", "date_column": date_column, "dimension": dimension,
-                     "metric": metric, "metric_kind": "rate" if rate else "additive", "coverage": coverage,
-                     "filters": applied}
+                              "metric": metric, "metric_kind": "rate" if rate else "additive", "filters": applied}
+
+
+def history_start(current, period):
+    if period == "week":
+        return date.fromordinal(max(1, current.toordinal() - 12 * 7))
+    month = max(0, (current.year - 1) * 12 + current.month - 1 - (36 if period == "quarter" else 12))
+    year, offset = divmod(month, 12)
+    return date(year + 1, offset + 1, 1)
+
+
+def historical_check(db, relation, date_column, value, denominator, current, period, scope, params):
+    bucket = period_sql(date_column, period)
+    end = period_window(current, period)["end"]
+    denominator = denominator or "1"
+    paired = "n IS NOT NULL AND d IS NOT NULL"
+    invalid = "NOT isfinite(n) OR NOT isfinite(d)"
+    rate = denominator != "1"
+    if rate:
+        invalid += " OR n < 0 OR n > d"
+    timer = Timer(15, db.interrupt)
+    timer.start()
+    try:
+        rows = db.execute(f"""
+            WITH input AS (
+                SELECT try_cast({date_column} AS DATE) AS observed, {bucket} AS bucket,
+                       {value} AS n, {denominator} AS d FROM {relation} WHERE {scope}
+            )
+            SELECT bucket, sum(n) FILTER (WHERE {paired} AND NOT ({invalid})),
+                   sum(d) FILTER (WHERE {paired} AND NOT ({invalid})),
+                   count(DISTINCT observed) FILTER (WHERE {paired} AND NOT ({invalid})),
+                   count(*) FILTER (WHERE {paired} AND ({invalid}))
+            FROM input WHERE observed BETWEEN ? AND ?
+            GROUP BY bucket ORDER BY bucket
+        """, [*params, history_start(current, period), end]).fetchall()
+    except duckdb.InterruptException:
+        return {"status": "timeout"}
+    finally:
+        timer.cancel()
+        timer.join()
+    with localcontext() as arithmetic:
+        arithmetic.prec = 60
+        points = {}
+        for day, numerator, divisor, observed_days, invalid_rows in rows:
+            if invalid_rows or numerator is None or (rate and not divisor):
+                continue
+            amount = Decimal(str(numerator))
+            if rate:
+                amount = 100 * amount / Decimal(str(divisor))
+            if amount.is_finite():
+                points[day] = (amount, observed_days)
+        observed = points.pop(current, None)
+        summary = {"period_count": len(points), "required_periods": 6,
+                   "excluded_periods": len(rows) - len(points) - int(observed is not None)}
+        if observed is None or len(points) < 6:
+            return summary | {"status": "insufficient_history"}
+        value, days = observed
+        center = median(point[0] for point in points.values())
+        deviations = [abs(point[0] - center) for point in points.values()]
+        mad = median(deviations)
+        difference = value - center
+        summary.update(observed=str(value), median=str(center), difference=str(difference),
+                       observed_days=days, historical_observed_days_min=min(point[1] for point in points.values()))
+        if days < summary["historical_observed_days_min"]:
+            return summary | {"status": "lower_coverage"}
+        if mad == 0 and any(deviations):
+            return summary | {"status": "uncertain_variability"}
+        threshold = Decimal("3.5")
+        score = difference * Decimal("0.67448975") / mad if mad else None
+        abnormal = abs(score) >= threshold if score is not None else difference != 0
+        return summary | {"status": "unusual" if abnormal else "within_history",
+                          "direction": "up" if difference > 0 else "down" if difference < 0 else "flat",
+                          "method": "modified_z_score" if mad else "constant_history",
+                          "score": str(score) if score is not None else None, "threshold": str(threshold)}
+
+
+def scan_dimensions(db, candidates, analyze):
+    insights, skipped = [], []
+    timed_out = False
+    expires = monotonic() + 15
+    deadline = Timer(15, db.interrupt)
+    deadline.start()
+    try:
+        for field in candidates[:5]:
+            if monotonic() >= expires:
+                timed_out = True
+                break
+            try:
+                detail = analyze(field)
+            except ValueError:
+                skipped.append(field)
+                continue
+            if len(detail["segments"]) < 2:
+                continue
+            leaders = [item for item in detail["segments"] if Decimal(item["change"]) != 0][:3]
+            insights.append({"dimension": field, "segments": len(detail["segments"]),
+                             "leading_segments": [{"segment": row["segment"], "change": row["change"]}
+                                                  for row in leaders]})
+    except duckdb.InterruptException:
+        timed_out = True
+    finally:
+        deadline.cancel()
+        deadline.join()
+    return {"results": insights, "skipped": skipped, "truncated": len(candidates) > 5, "timed_out": timed_out}
+
+
+def summarize_dataset_dimension(rows, periods, rate, scoped):
+    if len(rows) > 1000:
+        raise ValueError("两个期间合计超过 1,000 个分组，请选择粒度更粗的维度")
+    if any(name is not None and len(name) > 512 for name, *_ in rows):
+        raise ValueError("分组名称超过 512 个字符，请选择更短的维度字段")
+    report = summarize_rate(rows) if rate else summarize(rows, allow_empty_period=scoped)
+    coverage = period_coverage(rows, periods)
+    if any(not side["contributing_rows"] and (side["rows"] or not scoped) for side in coverage.values()):
+        raise ValueError("至少一个期间的指标值全部为空")
+    return report | {"coverage": coverage}

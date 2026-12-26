@@ -6,8 +6,12 @@ import { createDataFoundryToolRegistry } from "./data-tools.js";
 describe("data tool SQL reuse", () => {
   it("reuses an exact successful SQL result within one run and schema", async () => {
     let executionCount = 0;
+    let schemaReads = 0;
     const dataGateway = {
-      inspectSchema: async () => ({ datasource_id: "orders", dialect: "sqlite", tables: [] }),
+      inspectSchema: async () => {
+        schemaReads += 1;
+        return { datasource_id: "orders", dialect: "sqlite", tables: [] };
+      },
       runSqlReadonly: async () => {
         executionCount += 1;
         return {
@@ -35,10 +39,15 @@ describe("data tool SQL reuse", () => {
         model_name: "test-model"
       }
     });
-    const schema = await registry.inspectSchema({ datasource_id: "orders" });
+    const [schema, repeated] = await Promise.all([
+      registry.inspectSchema({ datasource_id: "orders" }),
+      registry.inspectSchema({ datasource_id: "orders" }),
+    ]);
+    expect(schemaReads).toBe(1);
+    expect(repeated.schema_id).toBe(schema.schema_id);
 
     const first = await registry.runSqlReadonly({ schema_id: schema.schema_id, sql: "SELECT 1", limit: 10 });
-    const second = await registry.runSqlReadonly({ schema_id: schema.schema_id, sql: "SELECT 1", limit: 10 });
+    const second = await registry.runSqlReadonly({ schema_id: repeated.schema_id, sql: "SELECT 1", limit: 10 });
     await registry.runSqlReadonly({ schema_id: schema.schema_id, sql: "SELECT 1", limit: 20 });
 
     expect(first.cache_hit).toBeUndefined();
